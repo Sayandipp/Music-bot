@@ -8,6 +8,7 @@ API_HASH        = os.environ["API_HASH"]
 BOT_TOKEN       = os.environ["BOT_TOKEN"]
 STRING_SESSION  = os.environ["STRING_SESSION"]
 MONGO_DB_URL    = os.environ["MONGO_DB_URL"]
+LOGGER_ID       = os.environ["LOGGER_ID"]
 OWNER_ID        = int(os.environ["OWNER_ID"])
 
 OWNER_USER = (
