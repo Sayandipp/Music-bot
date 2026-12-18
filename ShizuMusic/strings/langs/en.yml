@@ -133,7 +133,7 @@ resume_note:  "ᴍᴜsɪᴄ ᴘʟᴀʏʙᴀᴄᴋ ᴄᴏɴᴛɪɴᴜᴇᴅ."
 resume_failed_title: "<emoji id=\"5274099962655816924\">🚨</emoji> ʀᴇsᴜᴍᴇ ғᴀɪʟᴇᴅ"
 
 # ── /repo ──────────────────────────────────────────────────────────────────────
-repo_title: "<emoji id=\"5289862389552919154\">🦋</emoji> sʜɪᴢᴜᴍᴜsɪᴄ sᴏᴜʀᴄᴇ"
+repo_title: "<emoji id=\"5289862389552919154\">🦋</emoji> sᴏᴜʀᴄᴇ"
 repo_note:  "<emoji id=\"5222108309795908493\">✨</emoji> ɢɪᴛʜᴜʙ ʀᴇᴘᴏ — ғᴇᴇʟ ғʀᴇᴇ ᴛᴏ ʜɪᴛ ⭐ ᴏɴ ɢɪᴛʜᴜʙ!"
 
 # ── button labels (utils/buttons.py) ───────────────────────────────────────────
@@ -154,7 +154,7 @@ btn_owner:     " ᴏᴡɴᴇʀ "
 # ── /ping ──────────────────────────────────────────────────────────────────────
 ping_pinging: "<emoji id=\"5897607722295103204\">🧪</emoji> {0} ɪs ᴘɪɴɢɪɴɢ..."
 ping_title:   "<emoji id=\"5222148368955877900\">🔥</emoji> ᴘᴏɴɢ : {0}ms"
-ping_footer_by: "<p><emoji id=\"5222108309795908493\">✨</emoji> ʙʏ » <a href=\"{0}\">sʜɪᴢᴜ-ᴍᴜsɪᴄ™</a></p>"
+ping_footer_by: "<p><emoji id=\"5222108309795908493\">✨</emoji> ʙʏ » <a href=\"{0}\">👑𝗕𝗢𝗧 𝗢𝗪𝗡𝗘𝗥</a></p>"
 kv_uptime: "ᴜᴘᴛɪᴍᴇ"
 kv_ram:    "ʀᴀᴍ"
 kv_cpu:    "ᴄᴘᴜ"
@@ -298,7 +298,7 @@ onboarding_features_rows:
 onboarding_features_headers: ["ғᴇᴀᴛᴜʀᴇ", "ᴅᴇᴛᴀɪʟs"]
 onboarding_why_heading: "<emoji id=\"5222148368955877900\">🔥</emoji> ᴡʜʏ ᴄʜᴏᴏsᴇ ɪᴛ?"
 onboarding_why_body: "<p><emoji id=\"5222108309795908493\">✨</emoji> sɪᴍᴘʟᴇ sʟᴀsʜ ᴄᴏᴍᴍᴀɴᴅs, ɴᴏ sᴇᴛᴜᴘ ɴᴇᴇᴅᴇᴅ.</p><p><emoji id=\"6007938409857815902\">🎧</emoji> ᴄʟᴇᴀɴ, ʟᴏᴡ-ʟᴀɢ sᴛʀᴇᴀᴍɪɴɢ.</p><p><emoji id=\"5877495434124988415\">📎</emoji> ᴄʟɪᴄᴋ ʜᴇʟᴘ ʙᴇʟᴏᴡ ғᴏʀ ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs.</p>"
-onboarding_powered_by: "<emoji id=\"5915480455603295660\">🎶</emoji> ᴘᴏᴡᴇʀᴇᴅ ʙʏ » <a href='https://t.me/PBXCHATS'>sʜɪᴢᴜ-ᴍᴜsɪᴄ™</a>"
+onboarding_powered_by: "<emoji id=\"5915480455603295660\">🎶</emoji> ᴘᴏᴡᴇʀᴇᴅ ʙʏ » <a href='https://t.me/GreyXSoul'>👑𝗕𝗢𝗧 𝗢𝗪𝗡𝗘𝗥</a>"
 
 # ── /start in a group ───────────────────────────────────────────────────────────
 group_thanks_title: "<emoji id=\"5992453811510186287\">❤️</emoji> ʜᴇʏ {0}, ᴛʜɪs ɪs {1}"
