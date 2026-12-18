@@ -16,7 +16,7 @@ OWNER_USER = (
     .lstrip("@").strip("/")
 )
 
-BOT_NAME         = os.getenv("BOT_NAME", "Shizu Music")
+BOT_NAME         = os.getenv("BOT_NAME", "ᴊ𝛂𝛈𝛈𝛂𝛕 𝛘 𐌼ᴜ𝛅𑜼ᴄ꧊")
 def _tg_url(name: str, default: str) -> str:
     v = (os.getenv(name) or "").strip().strip('"').strip("'")
     if not v:
@@ -27,9 +27,9 @@ def _tg_url(name: str, default: str) -> str:
     return f"https://t.me/{v}" if v else default
 
 
-BOT_LINK         = _tg_url("BOT_LINK", "https://t.me/ShizuMusicBot")
-UPDATES_CHANNEL  = _tg_url("UPDATES_CHANNEL", "https://t.me/PBX_UPDATE")
-SUPPORT_GROUP    = _tg_url("SUPPORT_GROUP", "https://t.me/PBXCHATS")
+BOT_LINK         = _tg_url("BOT_LINK", "https://t.me/JannatXMusicBot")
+UPDATES_CHANNEL  = _tg_url("UPDATES_CHANNEL", "https://t.me/SM_ZONE")
+SUPPORT_GROUP    = _tg_url("SUPPORT_GROUP", "https://t.me/GreyXSoul")
 def _logger_target():
     value = os.getenv("LOGGER_ID", "0").strip()
     if not value:
@@ -43,13 +43,13 @@ def _logger_target():
 
 LOGGER_ID = _logger_target()
 PING_IMG_URL     = os.getenv("PING_IMG_URL", "https://files.catbox.moe/ddzvc0.jpg",)
-SESSION_NAME     = os.getenv("SESSION_NAME", "ShizuMusic")
+SESSION_NAME     = os.getenv("SESSION_NAME", "ᴊ𝛂𝛈𝛈𝛂𝛕 𝛘 𐌼ᴜ𝛅𑜼ᴄ꧊)
 PORT             = int(os.getenv("PORT", 10000))
 
 API_URL   = (os.getenv("API_URL") or os.getenv("YT_API_URL") or "").strip().rstrip("/")
 API_KEY   = (os.getenv("API_KEY") or os.getenv("YT_API_KEY") or "").strip()
-AUTOPLAY_API_URL = (os.getenv("AUTOPLAY_API_URL") or "https://api.shrutibots.in").strip().rstrip("/")
-AUTOPLAY_API_KEY = (os.getenv("AUTOPLAY_API_KEY") or "").strip()  # Get this key from https://dash.shrutibots.in
+AUTOPLAY_API_URL = (os.getenv("AUTOPLAY_API_URL") or "https://api.riteshyt.in").strip().rstrip("/")
+AUTOPLAY_API_KEY = (os.getenv("AUTOPLAY_API_KEY") or "").strip()  # Get this key from https://api.riteshyt.in/dashboard
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -71,12 +71,12 @@ YT_STREAM_TIMEOUT = 900
 
 
 START_PHOTOS = [
-    "https://files.catbox.moe/jgt2vm.png",
+    "https://i.ibb.co/twrhHCGg/photo-AQADyx-Vr-G-n-RAVV.jpg",
 ]
 
 PREMIUM_EMOJI = _env_bool("PREMIUM_EMOJI", True)
 
-MAX_DURATION_SECONDS = 1800
+MAX_DURATION_SECONDS = 7200
 QUEUE_LIMIT          = 20
 COOLDOWN             = 10
 
