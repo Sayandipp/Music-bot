@@ -29,7 +29,7 @@ def _tg_url(name: str, default: str) -> str:
 
 
 BOT_LINK         = _tg_url("BOT_LINK", "https://t.me/JannatXMusicBot")
-UPDATES_CHANNEL  = _tg_url("UPDATES_CHANNEL", "https://t.me/SM_ZONE")
+UPDATES_CHANNEL  = _tg_url("UPDATES_CHANNEL", "https://t.me/Soul_network_official")
 SUPPORT_GROUP    = _tg_url("SUPPORT_GROUP", "https://t.me/GreyXSoul")
 def _logger_target():
     value = os.getenv("LOGGER_ID", "0").strip()
