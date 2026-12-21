@@ -13,7 +13,6 @@ Copyright (c) 2026 Bad Munda. All rights reserved.
 
 import asyncio
 import logging
-import os
 import aiohttp
 import re
 from collections import deque
@@ -36,9 +35,7 @@ logger = logging.getLogger(__name__)
 AUTOPLAY_TAG = "🔁 AutoPlay"
 
 AUTOPLAY_BUFFER_SIZE = 5
-HISTORY_SIZE = 500
-SEARCH_LIMIT = 20
-SEARCH_QUERY = "Hindi trending songs"             
+HISTORY_SIZE = 80             
 FETCH_TIMEOUT = 35  
 API_REQUEST_TIMEOUT = 20
 API_MAX_RETRIES = 3
@@ -63,22 +60,24 @@ def is_autoplay(chat_id: int) -> bool:
 
 
 def get_autoplay_lang(chat_id: int) -> str:
-    return "hindi"
+    # Hindi is the default when no language is saved (or legacy "auto" is saved).
+    saved = _db_get_lang(chat_id)
+    if not saved or str(saved).strip().lower() == "auto":
+        return "hindi"
+    return str(saved).strip().lower()
 
 
 def set_autoplay_lang(chat_id: int, lang: str) -> None:
-    # Kept for compatibility with existing bot commands; autoplay stays Hindi-only.
-    _db_set_lang(chat_id, "hindi")
+    _db_set_lang(chat_id, lang)
     reset_autoplay_state(chat_id)
 
 
 def get_autoplay_mood(chat_id: int) -> str:
-    return "any"
+    return _db_get_mood(chat_id) or "any"
 
 
 def set_autoplay_mood(chat_id: int, mood: str) -> None:
-    # Kept for compatibility; mood does not affect Hindi trending search.
-    _db_set_mood(chat_id, "any")
+    _db_set_mood(chat_id, mood)
     reset_autoplay_state(chat_id)
 
 
@@ -168,49 +167,40 @@ def remember(chat_id: int, track: Optional[dict]):
     hist.append({"vidid": vid, "title": title})
 
 
-def _is_dup(chat_id: int, vid: str, title: str, include_buffer: bool = True) -> bool:
-    if not vid:
-        return True
-    if any(h.get("vidid") == vid for h in _history.get(chat_id, ())):
-        return True
-    if any(_seed_id(t) == vid for t in (get_queue(chat_id) or [])):
-        return True
-    if include_buffer and any(b.get("id") == vid for b in _buffer.get(chat_id, [])):
-        return True
-    return False
+def _is_dup(chat_id: int, vid: str, title: str) -> bool:
+    return any(h["vidid"] == vid for h in _history.get(chat_id, ())) or any(
+        _seed_id(t) == vid for t in get_queue(chat_id) or []
+    )
 
 
-def _is_hindi_result(track: dict) -> bool:
-    """Accept explicit Hindi metadata or Devanagari titles; never trust search rank alone."""
-    language = str(
-        track.get("language") or track.get("lang") or track.get("defaultAudioLanguage")
-        or track.get("audio_language") or ""
-    ).strip().lower()
-    if language:
-        return language in {"hi", "hin", "hindi", "hi-in"}
-    title = str(track.get("title") or "")
-    # Search results without language metadata are only accepted when the title
-    # contains Devanagari text. Romanized Hindi cannot be verified from this API.
-    return bool(re.search(r"[\u0900-\u097F]", title))
-
-
-async def fetch_candidates(chat_id: int, seed: Optional[dict] = None) -> List[dict]:
-    base = (os.getenv("AUTOPLAY_URL") or getattr(config, "AUTOPLAY_API_URL", "") or "").strip().rstrip("/")
-    key = (os.getenv("AUTOPLAY_KEY") or getattr(config, "AUTOPLAY_API_KEY", "") or "").strip()
+async def fetch_candidates(chat_id: int, seed: dict) -> List[dict]:
+    base = config.AUTOPLAY_API_URL
+    key = config.AUTOPLAY_API_KEY
     if not base or not key:
-        logger.error("[AutoPlay] Set AUTOPLAY_URL and AUTOPLAY_KEY in the deployment environment")
+        logger.error("[AutoPlay] AUTOPLAY_API_KEY is empty, get it from https://dash.shrutibots.in")
         return []
-
-    # Preserve the configured base URL and use the documented search route.
+    vid = _seed_id(seed)
+    if not vid:
+        return []
     if base.endswith("/api"):
-        base = base[:-4]
-    params = {"q": SEARCH_QUERY, "limit": SEARCH_LIMIT, "api_key": key}
+        base = base[: -len("/api")]
+    language = get_autoplay_lang(chat_id)
+    params = {
+        "video_id": vid,
+        "api_key": key,
+        "language": language,
+        "lang": "hi" if language == "hindi" else language,
+        "region": "IN",
+    }
+    seed_id = _seeds.get(chat_id)
+    if seed_id and seed_id != vid:
+        params["seed_id"] = seed_id
     data = None
     timeout = aiohttp.ClientTimeout(total=API_REQUEST_TIMEOUT)
     async with aiohttp.ClientSession(timeout=timeout) as client:
         for attempt in range(1, API_MAX_RETRIES + 1):
             try:
-                async with client.get(f"{base}/search", params=params) as response:
+                async with client.get(f"{base}/autoplay", params=params) as response:
                     if response.status == 200:
                         data = await response.json()
                         break
@@ -222,47 +212,51 @@ async def fetch_candidates(chat_id: int, seed: Optional[dict] = None) -> List[di
                 logger.warning("[AutoPlay] API request failed: %s", e)
             if attempt < API_MAX_RETRIES:
                 await asyncio.sleep(API_RETRY_DELAY)
-
     if not isinstance(data, dict):
         return []
-    tracks = data.get("result") or data.get("tracks") or []
+    tracks = data.get("tracks") or data.get("result") or []
     if not isinstance(tracks, list):
-        logger.warning("[AutoPlay] API response has no valid result list")
+        logger.warning("[AutoPlay] API response has no valid tracks/result list")
         return []
 
+    taken = {b["id"] for b in _buffer.get(chat_id, [])}
     found = []
     for track in tracks:
-        if not isinstance(track, dict) or not _is_hindi_result(track):
+        if not isinstance(track, dict):
             continue
-        cid = track.get("id") or track.get("video_id")
+
+        cid = track.get("video_id") or track.get("id")
         title = track.get("title") or ""
         if not isinstance(cid, str) or not _YT_ID.fullmatch(cid) or not title:
             continue
-        if _is_dup(chat_id, cid, title):
+        if cid == vid or cid in taken or _is_dup(chat_id, cid, title):
             continue
+
         sec = _to_seconds(track.get("duration"))
-        max_duration = getattr(config, "MAX_DURATION_SECONDS", 0)
-        if sec and max_duration and sec > max_duration:
+        if sec and sec > config.MAX_DURATION_SECONDS:
             continue
+
         channel = track.get("channel") or track.get("artist") or ""
         if isinstance(channel, dict):
             channel = channel.get("name") or ""
+        taken.add(cid)
         found.append(_candidate(cid, title, sec, channel))
-    logger.info("[AutoPlay] Search returned %s results, %s Hindi candidates", len(tracks), len(found))
-    return [c for c in found if c]
+    logger.info("[AutoPlay] API returned %s tracks, %s usable", len(tracks), len(found))
+    return found
 
 
-async def _fill_buffer(chat_id: int, seed: Optional[dict] = None):
+async def _fill_buffer(chat_id: int, seed: dict):
     from ShizuMusic.utils.youtube import schedule_queue_download
+    source = seed
     misses = 0
-    while is_autoplay(chat_id):
+    for _ in range(AUTOPLAY_BUFFER_SIZE * 2):
         buf = _buffer.setdefault(chat_id, [])
         if len(buf) >= AUTOPLAY_BUFFER_SIZE:
             return
         try:
-            cands = await fetch_candidates(chat_id)
+            cands = await fetch_candidates(chat_id, source)
         except Exception as e:
-            logger.warning("[AutoPlay] fetch failed: %s", e)
+            logger.warning(f"[AutoPlay] fetch failed: {e}")
             misses += 1
             if misses >= 3:
                 return
@@ -274,20 +268,20 @@ async def _fill_buffer(chat_id: int, seed: Optional[dict] = None):
         for c in cands:
             if len(buf) >= AUTOPLAY_BUFFER_SIZE:
                 break
-            if _is_dup(chat_id, c["id"], c["title"]):
+            if any(b["id"] == c["id"] for b in buf):
                 continue
             buf.append(c)
             added += 1
-            try:
-                schedule_queue_download({"url": c["id"]})
-            except Exception as e:
-                logger.debug("[AutoPlay] pre-download scheduling failed: %s", e)
+            schedule_queue_download({"url": c["id"]})
         if added:
-            return
-        misses += 1
-        if misses >= 2:
-            return
-        await asyncio.sleep(1)
+            misses = 0
+        else:
+            misses += 1
+            if misses >= 2:
+                return
+            await asyncio.sleep(1)
+        if buf:
+            source = {"vidid": buf[-1]["id"], "title": buf[-1]["title"]}
 
 
 def _start_fill(chat_id: int, seed: dict) -> "asyncio.Task":
@@ -324,11 +318,11 @@ def _pop_valid(chat_id: int) -> Optional[dict]:
     buf = _buffer.get(chat_id) or []
     from ShizuMusic.utils.youtube import _cached
     for i, c in enumerate(buf):
-        if not _is_dup(chat_id, c["id"], c["title"], include_buffer=False) and _cached(c["id"], False):
+        if not _is_dup(chat_id, c["id"], c["title"]) and _cached(c["id"], False):
             return buf.pop(i)
     while buf:
         c = buf.pop(0)
-        if not _is_dup(chat_id, c["id"], c["title"], include_buffer=False):
+        if not _is_dup(chat_id, c["id"], c["title"]):
             return c
     return None
 
@@ -340,9 +334,6 @@ async def autoplay_next(chat_id: int, last_track: Optional[dict]) -> bool:
         lock = _locks.setdefault(chat_id, asyncio.Lock())
         async with lock:
             remember(chat_id, last_track)
-            # A manually queued item must always play before autoplay.
-            if get_queue(chat_id):
-                return True
             item = _pop_valid(chat_id)
             if not item:
                 task = _start_fill(chat_id, last_track)
@@ -350,9 +341,9 @@ async def autoplay_next(chat_id: int, last_track: Optional[dict]) -> bool:
                 while (not _buffer.get(chat_id) and not task.done()
                        and asyncio.get_running_loop().time() < deadline):
                     await asyncio.sleep(0.2)
-                if get_queue(chat_id):
-                    return True
                 item = _pop_valid(chat_id)
+            if get_queue(chat_id):
+                return True
             if not item or not is_autoplay(chat_id):
                 return False
             add_to_queue(chat_id, {
