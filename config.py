@@ -44,7 +44,7 @@ def _logger_target():
 
 LOGGER_ID = _logger_target()
 PING_IMG_URL     = os.getenv("PING_IMG_URL", "https://files.catbox.moe/ddzvc0.jpg",)
-SESSION_NAME     = os.getenv("SESSION_NAME", "ᴊ𝛂𝛈𝛈𝛂𝛕 𝛘 𐌼ᴜ𝛅𑜼ᴄ꧊)
+SESSION_NAME     = os.getenv("SESSION_NAME", "ᴊ𝛂𝛈𝛈𝛂𝛕 𝛘 𐌼ᴜ𝛅𑜼ᴄ꧊")
 PORT             = int(os.getenv("PORT", 10000))
 
 API_URL   = (os.getenv("API_URL") or os.getenv("YT_API_URL") or "").strip().rstrip("/")
