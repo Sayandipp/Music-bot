@@ -35,7 +35,7 @@ from nextgram import (
 )
 
 # ── Source repo URL ────────────────────────────────────────────────────────────
-SOURCE_URL = "https://t.me/@GreyXSoul"
+SOURCE_URL = "https://t.me/GreyXSoul"
 
 
 # ── /repo ──────────────────────────────────────────────────────────────────────
