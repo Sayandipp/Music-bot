@@ -1,3 +1,4 @@
+
 """
 SHIZUMUSIC
 
@@ -325,11 +326,11 @@ def _title_key(title: str) -> str:
     # Remove common upload labels so the same titled song is not repeated
     # merely because it was uploaded with slightly different suffixes.
     title = re.sub(
-        r"\\b(official music video|official video|official audio|lyrics video|lyric video|lyrics|audio|visualizer|4k|hd)\\b",
+        r"\b(official music video|official video|official audio|lyrics video|lyric video|lyrics|audio|visualizer|4k|hd)\b",
         " ",
         title,
     )
-    return re.sub(r"\\s+", " ", title).strip()
+    return re.sub(r"\s+", " ", title).strip()
 
 
 def remember(chat_id: int, track: Optional[dict]) -> None:
@@ -605,7 +606,79 @@ def _pop_valid(chat_id: int) -> Optional[dict]:
         except Exception:
             return buffer.pop(index)
 
-    while buffer:
+      while buffer:
         candidate = buffer.pop(0)
         if not _is_dup(chat_id, candidate["id"], candidate["title"]):
-            return candid
+            return candidate
+    return None
+
+
+async def autoplay_next(chat_id: int, last_track: Optional[dict]) -> bool:
+    try:
+        if not isinstance(last_track, dict) or not is_autoplay(chat_id):
+            return False
+
+        lock = _locks.setdefault(chat_id, asyncio.Lock())
+        async with lock:
+            # The track has finished playing; now record it in the strict no-repeat set.
+            remember(chat_id, last_track)
+
+            # Respect user-added queue items; never jump ahead of them.
+            if get_queue(chat_id):
+                return True
+
+            item = _pop_valid(chat_id)
+            if not item:
+                task = _start_fill(chat_id, last_track)
+                deadline = asyncio.get_running_loop().time() + FETCH_TIMEOUT
+                while (
+                    not _buffer.get(chat_id)
+                    and not task.done()
+                    and asyncio.get_running_loop().time() < deadline
+                ):
+                    await asyncio.sleep(0.2)
+                item = _pop_valid(chat_id)
+
+            if get_queue(chat_id):
+                return True
+            if not item or not is_autoplay(chat_id):
+                return False
+
+            # Final strict check immediately before adding to queue.
+            if _is_dup(chat_id, item["id"], item["title"]):
+                return False
+
+            add_to_queue(chat_id, {
+                "url": f"https://www.youtube.com/watch?v={item['id']}",
+                "title": item["title"],
+                "duration": item["duration_min"],
+                "duration_seconds": item["duration_sec"],
+                "requester": AUTOPLAY_TAG,
+                "requester_id": last_track.get("requester_id") or 0,
+                "thumbnail": f"https://i.ytimg.com/vi/{item['id']}/hqdefault.jpg",
+                "vidid": item["id"],
+            })
+
+            # Queue membership blocks a duplicate until the track actually plays.
+            # remember() adds it to permanent session history when playback ends.
+
+            # Keep searching in the same category profile as the song that just ended.
+            if not _buffer.get(chat_id):
+                _start_fill(chat_id, last_track)
+            return True
+
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("[AutoPlay] autoplay_next failed")
+        return False
+
+
+AUTOPLAY_LANGS = (
+    "auto hindi english punjabi brazilian russian korean japanese spanish arabic "
+    "turkish tamil telugu bengali marathi gujarati bhojpuri haryanvi urdu french chinese"
+).split()
+
+AUTOPLAY_MOODS = (
+    "any romantic sad happy party chill workout bhajan retro rap acoustic funk phonk"
+).split()  
