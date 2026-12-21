@@ -177,7 +177,7 @@ async def fetch_candidates(chat_id: int, seed: dict) -> List[dict]:
     base = config.AUTOPLAY_API_URL
     key = config.AUTOPLAY_API_KEY
     if not base or not key:
-        logger.error("[AutoPlay] AUTOPLAY_API_KEY is empty, get it from https://dash.shrutibots.in")
+        logger.error("[AutoPlay] AUTOPLAY_API_KEY is empty, get it from https://api.riteshyt.in/dashboard")
         return []
     vid = _seed_id(seed)
     if not vid:
