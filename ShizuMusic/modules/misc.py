@@ -35,7 +35,7 @@ from nextgram import (
 )
 
 # ── Source repo URL ────────────────────────────────────────────────────────────
-SOURCE_URL = "https://github.com/Badmunda05/ShizuMusic/fork"
+SOURCE_URL = "https://t.me/@GreyXSoul"
 
 
 # ── /repo ──────────────────────────────────────────────────────────────────────
