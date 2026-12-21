@@ -1,3 +1,4 @@
+
 """
 SHIZUMUSIC
 
@@ -12,12 +13,13 @@ Copyright (c) 2026 Bad Munda. All rights reserved.
 
 import asyncio
 import logging
-import aiohttp
+import os
 import re
 from collections import deque
+from difflib import SequenceMatcher
 from typing import Dict, List, Optional
 
-from py_yt import VideosSearch
+import aiohttp
 
 from ShizuMusic.core.queue import add_to_queue, get_queue
 from ShizuMusic.utils.db import (
@@ -34,32 +36,36 @@ logger = logging.getLogger(__name__)
 
 AUTOPLAY_TAG = "🔁 AutoPlay"
 
+AUTOPLAY_URL = os.getenv("AUTOPLAY_URL", "").strip().rstrip("/")
+AUTOPLAY_KEY = os.getenv("AUTOPLAY_KEY", "").strip()
+
 AUTOPLAY_BUFFER_SIZE = 5
-HISTORY_SIZE = 100
-FETCH_TIMEOUT = 40
+HISTORY_SIZE = 500
+FETCH_TIMEOUT = 35
 API_REQUEST_TIMEOUT = 20
 API_MAX_RETRIES = 3
 API_RETRY_DELAY = 1
-
-JIOSAAVN_URL = "https://www.jiosaavn.com/api.php"
+API_RETRYABLE = (408, 425, 429, 500, 502, 503, 504)
+SEARCH_LIMIT = 20
 
 _YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 _enabled: Dict[int, bool] = {}
 _buffer: Dict[int, List[dict]] = {}
 _history: Dict[int, deque] = {}
-_tasks: Dict[int, "asyncio.Task"] = {}
+_played_ids: Dict[int, set] = {}
+_played_titles: Dict[int, set] = {}
+_tasks: Dict[int, asyncio.Task] = {}
 _locks: Dict[int, asyncio.Lock] = {}
 
 
 def is_autoplay(chat_id: int) -> bool:
     mode = _enabled.get(chat_id)
 
-    if mode is not None:
-        return mode
+    if mode is None:
+        mode = bool(_db_get_enabled(chat_id))
+        _enabled[chat_id] = mode
 
-    mode = _db_get_enabled(chat_id)
-    _enabled[chat_id] = mode
     return mode
 
 
@@ -84,7 +90,9 @@ def set_autoplay_mood(chat_id: int, mood: str) -> None:
 def start_autoplay(chat_id: int) -> None:
     _enabled[chat_id] = True
     _db_set_enabled(chat_id, True)
-    _start_fill(chat_id)
+
+    if len(_buffer.get(chat_id, [])) < AUTOPLAY_BUFFER_SIZE:
+        _start_fill(chat_id)
 
 
 def stop_autoplay(chat_id: int) -> None:
@@ -103,26 +111,38 @@ def reset_autoplay_state(chat_id: int) -> None:
 
 
 def toggle_autoplay(chat_id: int) -> bool:
-    enable = not is_autoplay(chat_id)
+    enabled = not is_autoplay(chat_id)
 
-    if enable:
+    if enabled:
         start_autoplay(chat_id)
     else:
         stop_autoplay(chat_id)
 
-    return enable
+    return enabled
 
 
 def _seed_id(track: Optional[dict]) -> Optional[str]:
     if not isinstance(track, dict):
         return None
 
-    vid = track.get("vidid")
+    vid = (
+        track.get("vidid")
+        or track.get("video_id")
+        or track.get("id")
+    )
 
     if isinstance(vid, str) and _YT_ID.fullmatch(vid):
         return vid
 
-    vid = extract_video_id(track.get("url") or "")
+    try:
+        vid = extract_video_id(
+            track.get("url")
+            or track.get("link")
+            or ""
+        )
+    except Exception:
+        vid = None
+
     return vid if isinstance(vid, str) and _YT_ID.fullmatch(vid) else None
 
 
@@ -131,45 +151,108 @@ def _to_seconds(value) -> int:
         return 0
 
     if isinstance(value, (int, float)):
-        return int(value)
+        return max(0, int(value))
 
     try:
-        return sum(
-            int(x) * 60 ** i
-            for i, x in enumerate(
-                reversed(str(value).strip().split(":"))
-            )
-        )
-    except Exception:
+        parts = [
+            int(part)
+            for part in str(value).strip().split(":")
+        ]
+
+        if not parts or any(part < 0 for part in parts):
+            return 0
+
+        total = 0
+
+        for part in parts:
+            total = total * 60 + part
+
+        return total
+
+    except (TypeError, ValueError):
         return 0
 
 
-def _fmt_duration(sec: int) -> str:
-    sec = int(sec)
-    h, rest = divmod(sec, 3600)
-    m, s = divmod(rest, 60)
+def _fmt_duration(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
 
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+    return (
+        f"{hours}:{minutes:02d}:{secs:02d}"
+        if hours
+        else f"{minutes}:{secs:02d}"
+    )
 
 
 def _candidate(
-    vid: str,
-    title: str,
-    duration: int,
-    channel: str = "",
+    vid,
+    title,
+    duration,
+    channel="",
 ) -> Optional[dict]:
-    if not vid or not title:
+    if not isinstance(vid, str):
         return None
 
-    sec = _to_seconds(duration)
+    if not _YT_ID.fullmatch(vid) or not title:
+        return None
+
+    seconds = _to_seconds(duration)
+
+    if isinstance(channel, dict):
+        channel = channel.get("name") or ""
 
     return {
         "id": vid,
         "title": str(title).strip(),
-        "duration_sec": sec,
-        "duration_min": _fmt_duration(sec) if sec else "0:00",
-        "channel": str(channel or "").lower(),
+        "duration_sec": seconds,
+        "duration_min": (
+            _fmt_duration(seconds) if seconds else "0:00"
+        ),
+        "channel": str(channel or "").strip(),
     }
+
+
+def _normalise_text(value: str) -> str:
+    value = str(value or "").lower()
+    value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _title_key(title: str) -> str:
+    title = _normalise_text(title)
+
+    title = re.sub(
+        r"\b(official music video|official video|official audio|"
+        r"lyrics video|lyric video|lyrics|audio|visualizer|"
+        r"4k|hd|full song|music video)\b",
+        " ",
+        title,
+    )
+
+    return re.sub(r"\s+", " ", title).strip()
+
+
+def _title_is_duplicate(title_key: str, previous: set) -> bool:
+    if not title_key:
+        return False
+
+    if title_key in previous:
+        return True
+
+    if len(title_key) >= 12:
+        for old in previous:
+            if (
+                len(old) >= 12
+                and SequenceMatcher(
+                    None,
+                    title_key,
+                    old,
+                ).ratio() >= 0.96
+            ):
+                return True
+
+    return False
 
 
 def remember(chat_id: int, track: Optional[dict]) -> None:
@@ -177,329 +260,335 @@ def remember(chat_id: int, track: Optional[dict]) -> None:
         return
 
     vid = _seed_id(track)
-    title = track.get("title") or ""
+    title = str(track.get("title") or "").strip()
 
-    if not vid:
+    if not vid and not title:
         return
 
-    hist = _history.setdefault(
+    if vid:
+        _played_ids.setdefault(chat_id, set()).add(vid)
+
+    key = _title_key(title)
+
+    if key:
+        _played_titles.setdefault(chat_id, set()).add(key)
+
+    history = _history.setdefault(
         chat_id,
         deque(maxlen=HISTORY_SIZE),
     )
 
-    if any(item["vidid"] == vid for item in hist):
-        return
-
-    hist.append({
-        "vidid": vid,
-        "title": title,
-    })
+    if not history or history[-1].get("vidid") != vid:
+        history.append({
+            "vidid": vid,
+            "title": title,
+        })
 
 
-def _is_dup(chat_id: int, vid: str, title: str = "") -> bool:
-    if not vid:
+def _is_dup(
+    chat_id: int,
+    vid: str,
+    title: str = "",
+) -> bool:
+    if not vid or vid in _played_ids.get(chat_id, set()):
         return True
 
-    if any(
-        item["vidid"] == vid
-        for item in _history.get(chat_id, ())
+    key = _title_key(title)
+
+    if _title_is_duplicate(
+        key,
+        _played_titles.get(chat_id, set()),
     ):
         return True
 
-    if any(
-        _seed_id(track) == vid
-        for track in get_queue(chat_id) or []
-    ):
-        return True
+    for queued in get_queue(chat_id) or []:
+        if not isinstance(queued, dict):
+            continue
 
-    if any(
-        item["id"] == vid
-        for item in _buffer.get(chat_id, [])
-    ):
-        return True
+        if _seed_id(queued) == vid:
+            return True
+
+        queued_key = _title_key(
+            queued.get("title") or ""
+        )
+
+        if key and queued_key:
+            if key == queued_key:
+                return True
+
+            if (
+                min(len(key), len(queued_key)) >= 12
+                and SequenceMatcher(
+                    None,
+                    key,
+                    queued_key,
+                ).ratio() >= 0.96
+            ):
+                return True
 
     return False
 
 
-async def _fetch_hindi_trending() -> List[dict]:
-    params = {
-        "__call": "song.getTrending",
-        "entity_type": "song",
-        "entity_language": "hindi",
-        "n": "50",
-        "p": "1",
-        "api_version": "4",
-        "_format": "json",
-        "_marker": "0",
-        "ctx": "web6dot0",
-        "cc": "in",
-    }
+def _is_hindi_song(track: dict) -> bool:
+    language = str(
+        track.get("language")
+        or track.get("lang")
+        or ""
+    ).strip().lower()
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
-        ),
-        "Accept": "application/json, text/plain, */*",
-    }
+    if language:
+        return language in ("hindi", "hi")
 
-    timeout = aiohttp.ClientTimeout(
-        total=API_REQUEST_TIMEOUT
+    title = str(
+        track.get("title")
+        or track.get("name")
+        or ""
     )
 
-    async with aiohttp.ClientSession(
-        timeout=timeout,
-        headers=headers,
-    ) as client:
+    return bool(
+        re.search(r"[\u0900-\u097f]", title)
+    )
 
-        for attempt in range(1, API_MAX_RETRIES + 1):
-            try:
-                async with client.get(
-                    JIOSAAVN_URL,
-                    params=params,
-                ) as response:
 
-                    if response.status != 200:
-                        logger.warning(
-                            "[AutoPlay] Trending API HTTP %s",
-                            response.status,
-                        )
-                    else:
-                        data = await response.json(
-                            content_type=None
-                        )
+def _extract_results(data) -> list:
+    if isinstance(data, list):
+        return data
 
-                        if isinstance(data, list):
-                            return data
+    if not isinstance(data, dict):
+        return []
 
-                        if isinstance(data, dict):
-                            tracks = (
-                                data.get("results")
-                                or data.get("songs")
-                                or data.get("data")
-                                or []
-                            )
+    for key in (
+        "result",
+        "results",
+        "tracks",
+        "videos",
+    ):
+        result = data.get(key)
 
-                            if isinstance(tracks, list):
-                                return tracks
-
-                        logger.warning(
-                            "[AutoPlay] Invalid trending response"
-                        )
-                        return []
-
-            except (
-                asyncio.TimeoutError,
-                aiohttp.ClientError,
-                ValueError,
-            ) as e:
-                logger.warning(
-                    "[AutoPlay] Trending request failed: %s",
-                    e,
-                )
-
-            if attempt < API_MAX_RETRIES:
-                await asyncio.sleep(API_RETRY_DELAY)
+        if isinstance(result, list):
+            return result
 
     return []
 
 
-async def _youtube_search(song: dict) -> Optional[dict]:
-    title = str(song.get("title") or "").strip()
-
-    artists = (
-        song.get("primary_artists")
-        or song.get("singers")
-        or song.get("artist")
-        or song.get("subtitle")
-        or ""
-    )
-
-    if isinstance(artists, list):
-        artists = ", ".join(
-            str(item.get("name") or item)
-            if isinstance(item, dict)
-            else str(item)
-            for item in artists
+async def _search(
+    client: aiohttp.ClientSession,
+    query: str,
+) -> list:
+    if not AUTOPLAY_URL or not AUTOPLAY_KEY:
+        logger.error(
+            "[AutoPlay] AUTOPLAY_URL or AUTOPLAY_KEY is missing."
         )
+        return []
 
-    if isinstance(artists, dict):
-        artists = artists.get("name") or ""
+    params = {
+        "q": query,
+        "limit": SEARCH_LIMIT,
+        "api_key": AUTOPLAY_KEY,
+    }
 
-    query = f"{title} {artists} official audio"
+    for attempt in range(1, API_MAX_RETRIES + 1):
+        try:
+            async with client.get(
+                f"{AUTOPLAY_URL}/search",
+                params=params,
+            ) as response:
 
-    try:
-        result = await asyncio.to_thread(
-            lambda: VideosSearch(query, limit=5).result()
-        )
+                if response.status == 200:
+                    data = await response.json(
+                        content_type=None
+                    )
+                    return _extract_results(data)
 
-        videos = result.get("result", [])
+                body = (await response.text())[:180]
 
-        if not isinstance(videos, list):
-            return None
+                logger.warning(
+                    "[AutoPlay] Search API HTTP %s: %s",
+                    response.status,
+                    body,
+                )
 
-        for video in videos:
-            if not isinstance(video, dict):
-                continue
+                if response.status not in API_RETRYABLE:
+                    return []
 
-            vid = video.get("id")
-
-            if not isinstance(vid, str):
-                continue
-
-            if not _YT_ID.fullmatch(vid):
-                continue
-
-            duration = _to_seconds(
-                video.get("duration")
+        except (
+            asyncio.TimeoutError,
+            aiohttp.ClientError,
+            ValueError,
+        ) as exc:
+            logger.warning(
+                "[AutoPlay] Search API request failed: %s",
+                exc,
             )
 
-            if duration and duration > 900:
-                continue
-
-            channel = video.get("channel") or {}
-
-            if isinstance(channel, dict):
-                channel = channel.get("name") or ""
-
-            return _candidate(
-                vid,
-                title,
-                duration,
-                channel,
+        if attempt < API_MAX_RETRIES:
+            await asyncio.sleep(
+                API_RETRY_DELAY * attempt
             )
 
-    except Exception as e:
-        logger.warning(
-            "[AutoPlay] YouTube search failed: %s",
-            e,
+    return []
+
+
+def _parse_search_results(
+    chat_id: int,
+    raw_results: list,
+) -> List[dict]:
+    found = []
+    local_seen = set()
+
+    buffered_ids = {
+        item.get("id")
+        for item in _buffer.get(chat_id, [])
+    }
+
+    max_duration = None
+
+    for raw in raw_results:
+        if not isinstance(raw, dict):
+            continue
+
+        if not _is_hindi_song(raw):
+            continue
+
+        candidate = _candidate(
+            raw.get("id")
+            or raw.get("video_id")
+            or raw.get("vidid"),
+            raw.get("title")
+            or raw.get("name"),
+            raw.get("duration_sec")
+            or raw.get("duration")
+            or raw.get("duration_min"),
+            raw.get("channel")
+            or raw.get("artist")
+            or "",
         )
 
-    return None
+        if not candidate:
+            continue
+
+        vid = candidate["id"]
+        seconds = candidate["duration_sec"]
+
+        if vid in local_seen or vid in buffered_ids:
+            continue
+
+        if seconds and max_duration and seconds > max_duration:
+            continue
+
+        if _is_dup(
+            chat_id,
+            vid,
+            candidate["title"],
+        ):
+            continue
+
+        local_seen.add(vid)
+        found.append(candidate)
+
+        if len(found) >= AUTOPLAY_BUFFER_SIZE:
+            break
+
+    return found
 
 
 async def fetch_candidates(
     chat_id: int,
     seed: Optional[dict] = None,
 ) -> List[dict]:
-    if not is_autoplay(chat_id):
-        return []
-
-    trending = await _fetch_hindi_trending()
-
-    if not trending:
-        logger.warning(
-            "[AutoPlay] No Hindi trending songs received"
+    if not AUTOPLAY_URL or not AUTOPLAY_KEY:
+        logger.error(
+            "[AutoPlay] API URL or KEY is missing."
         )
         return []
 
-    found = []
+    query = "Hindi trending songs"
 
-    for song in trending:
-        if not isinstance(song, dict):
-            continue
-
-        language = str(
-            song.get("language") or ""
-        ).strip().lower()
-
-        if language != "hindi":
-            continue
-
-        title = (
-            song.get("title")
-            or song.get("song")
-            or song.get("name")
-            or ""
-        )
-
-        if not title:
-            continue
-
-        youtube_song = await _youtube_search({
-            **song,
-            "title": title,
-        })
-
-        if not youtube_song:
-            continue
-
-        vid = youtube_song["id"]
-
-        if _is_dup(chat_id, vid, title):
-            continue
-
-        if any(
-            item["id"] == vid
-            for item in found
-        ):
-            continue
-
-        found.append(youtube_song)
-
-        if len(found) >= AUTOPLAY_BUFFER_SIZE:
-            break
-
-    logger.info(
-        "[AutoPlay] Hindi trending: %s, usable: %s",
-        len(trending),
-        len(found),
+    timeout = aiohttp.ClientTimeout(
+        total=API_REQUEST_TIMEOUT
     )
 
-    return found
+    async with aiohttp.ClientSession(
+        timeout=timeout
+    ) as client:
+        raw = await _search(client, query)
+
+    candidates = _parse_search_results(
+        chat_id,
+        raw,
+    )
+
+    logger.info(
+        "[AutoPlay] Hindi trending search results: %s",
+        len(candidates),
+    )
+
+    return candidates[:AUTOPLAY_BUFFER_SIZE]
 
 
 async def _fill_buffer(chat_id: int) -> None:
-    try:
-        if not is_autoplay(chat_id):
-            return
+    if not is_autoplay(chat_id):
+        return
 
+    try:
         from ShizuMusic.utils.youtube import schedule_queue_download
 
         candidates = await fetch_candidates(chat_id)
 
-        if not is_autoplay(chat_id):
-            return
-
-        buf = _buffer.setdefault(chat_id, [])
-
-        for item in candidates:
-            if len(buf) >= AUTOPLAY_BUFFER_SIZE:
-                break
-
-            if _is_dup(
-                chat_id,
-                item["id"],
-                item["title"],
-            ):
-                continue
-
-            buf.append(item)
-
-            try:
-                schedule_queue_download({
-                    "url": item["id"]
-                })
-            except Exception as e:
-                logger.warning(
-                    "[AutoPlay] Download prefetch failed: %s",
-                    e,
-                )
-
     except asyncio.CancelledError:
         raise
 
-    except Exception as e:
-        logger.warning(
-            "[AutoPlay] Buffer fill failed: %s",
-            e,
+    except Exception:
+        logger.exception(
+            "[AutoPlay] Candidate fetch failed"
         )
+        return
+
+    if not is_autoplay(chat_id):
+        return
+
+    buffer = _buffer.setdefault(chat_id, [])
+
+    existing = {
+        item.get("id")
+        for item in buffer
+    }
+
+    for candidate in candidates:
+        if len(buffer) >= AUTOPLAY_BUFFER_SIZE:
+            break
+
+        vid = candidate["id"]
+
+        if vid in existing:
+            continue
+
+        if _is_dup(
+            chat_id,
+            vid,
+            candidate["title"],
+        ):
+            continue
+
+        buffer.append(candidate)
+        existing.add(vid)
+
+        try:
+            schedule_queue_download({
+                "url": vid,
+            })
+
+        except Exception as exc:
+            logger.warning(
+                "[AutoPlay] Download prefetch scheduling failed: %s",
+                exc,
+            )
 
 
 def _start_fill(
     chat_id: int,
     seed: Optional[dict] = None,
-) -> "asyncio.Task":
+) -> asyncio.Task:
     task = _tasks.get(chat_id)
 
     if task and not task.done():
@@ -511,11 +600,26 @@ def _start_fill(
 
     _tasks[chat_id] = task
 
-    def _cleanup(t, cid=chat_id):
-        if _tasks.get(cid) is t:
+    def cleanup(done_task, cid=chat_id):
+        if _tasks.get(cid) is done_task:
             _tasks.pop(cid, None)
 
-    task.add_done_callback(_cleanup)
+        if not done_task.cancelled():
+            try:
+                error = done_task.exception()
+
+                if error:
+                    logger.error(
+                        "[AutoPlay] Background task failed: %s",
+                        error,
+                    )
+
+            except Exception:
+                logger.exception(
+                    "[AutoPlay] Task cleanup failed"
+                )
+
+    task.add_done_callback(cleanup)
 
     return task
 
@@ -528,31 +632,30 @@ def schedule_prefetch(
         if not is_autoplay(chat_id):
             return
 
-        if track:
+        if isinstance(track, dict):
             remember(chat_id, track)
 
-        if len(_buffer.get(chat_id, [])) >= AUTOPLAY_BUFFER_SIZE:
-            return
+        if len(_buffer.get(chat_id, [])) < AUTOPLAY_BUFFER_SIZE:
+            _start_fill(chat_id)
 
-        _start_fill(chat_id)
-
-    except Exception as e:
-        logger.warning(
-            "[AutoPlay] Prefetch error: %s",
-            e,
+    except Exception:
+        logger.exception(
+            "[AutoPlay] Prefetch scheduling failed"
         )
 
 
 def _pop_valid(chat_id: int) -> Optional[dict]:
-    buf = _buffer.get(chat_id) or []
+    buffer = _buffer.get(chat_id) or []
 
-    for index, item in enumerate(buf):
+    while buffer:
+        candidate = buffer.pop(0)
+
         if not _is_dup(
             chat_id,
-            item["id"],
-            item["title"],
+            candidate["id"],
+            candidate["title"],
         ):
-            return buf.pop(index)
+            return candidate
 
     return None
 
@@ -562,7 +665,10 @@ async def autoplay_next(
     last_track: Optional[dict],
 ) -> bool:
     try:
-        if not is_autoplay(chat_id):
+        if (
+            not isinstance(last_track, dict)
+            or not is_autoplay(chat_id)
+        ):
             return False
 
         lock = _locks.setdefault(
@@ -601,6 +707,12 @@ async def autoplay_next(
 
             # Check manual queue again before adding autoplay.
             if get_queue(chat_id):
+                if item:
+                    _buffer.setdefault(
+                        chat_id,
+                        [],
+                    ).insert(0, item)
+
                 return True
 
             if not item or not is_autoplay(chat_id):
@@ -623,9 +735,7 @@ async def autoplay_next(
                 "duration_seconds": item["duration_sec"],
                 "requester": AUTOPLAY_TAG,
                 "requester_id": (
-                    last_track.get("requester_id", 0)
-                    if isinstance(last_track, dict)
-                    else 0
+                    last_track.get("requester_id") or 0
                 ),
                 "thumbnail": (
                     "https://i.ytimg.com/vi/"
@@ -639,14 +749,17 @@ async def autoplay_next(
                 "title": item["title"],
             })
 
-            _start_fill(chat_id)
+            if len(_buffer.get(chat_id, [])) < AUTOPLAY_BUFFER_SIZE:
+                _start_fill(chat_id)
 
             return True
 
-    except Exception as e:
-        logger.warning(
-            "[AutoPlay] autoplay_next failed: %s",
-            e,
+    except asyncio.CancelledError:
+        raise
+
+    except Exception:
+        logger.exception(
+            "[AutoPlay] autoplay_next failed"
         )
         return False
 
