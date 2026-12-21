@@ -60,7 +60,11 @@ def is_autoplay(chat_id: int) -> bool:
 
 
 def get_autoplay_lang(chat_id: int) -> str:
-    return _db_get_lang(chat_id) or "auto"
+    # Hindi is the default when no language is saved (or legacy "auto" is saved).
+    saved = _db_get_lang(chat_id)
+    if not saved or str(saved).strip().lower() == "auto":
+        return "hindi"
+    return str(saved).strip().lower()
 
 
 def set_autoplay_lang(chat_id: int, lang: str) -> None:
@@ -180,7 +184,14 @@ async def fetch_candidates(chat_id: int, seed: dict) -> List[dict]:
         return []
     if base.endswith("/api"):
         base = base[: -len("/api")]
-    params = {"video_id": vid, "api_key": key}
+    language = get_autoplay_lang(chat_id)
+    params = {
+        "video_id": vid,
+        "api_key": key,
+        "language": language,
+        "lang": "hi" if language == "hindi" else language,
+        "region": "IN",
+    }
     seed_id = _seeds.get(chat_id)
     if seed_id and seed_id != vid:
         params["seed_id"] = seed_id
