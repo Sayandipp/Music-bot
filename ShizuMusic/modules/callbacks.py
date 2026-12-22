@@ -174,59 +174,44 @@ async def _set_autoplay_nonblocking(chat_id: int, enabled: bool) -> bool:
     return enabled
 
 
-_AUTOPLAY_MANAGER_FRAMES = (
-    (
-        "╭━━━━━━━━━━━━━━━━━━━━╮",
-        "◈ SMART MUSIC CONTINUATION",
-        "NEXT TRACK • READY",
-        "╰━━━━━━━━━━━━━━━━━━━━╯",
-    ),
-    (
-        "┏━━━━━━━━━━━━━━━━━━━━┓",
-        "✦ YOUR MUSIC NEVER STOPS",
-        "QUEUE FLOW • ACTIVE",
-        "┗━━━━━━━━━━━━━━━━━━━━┛",
-    ),
-    (
-        "╔════════════════════╗",
-        "♫ INTELLIGENT AUTOPLAY",
-        "DISCOVER • CONTINUE • PLAY",
-        "╚════════════════════╝",
-    ),
-    (
-        "╭────────────────────╮",
-        "◇ SEAMLESS PLAYBACK MODE",
-        "MUSIC FLOW • CONNECTED",
-        "╰────────────────────╯",
-    ),
-    (
-        "┌━━━━━━━━━━━━━━━━━━━━┐",
-        "✧ JANNAT SMART CONTROL",
-        "AUTOPLAY ENGINE • ONLINE",
-        "└━━━━━━━━━━━━━━━━━━━━┘",
-    ),
-)
 
+_AUTOPLAY_MANAGER_FRAMES = (
+    ("▂ ▄ ▆ ▄ ▆ ▄ ▂", "✨ MUSIC NEVER STOPS ✨"),
+    ("▃ ▅ ▇ ▅ ▃ ▅ ▇", "🎶 FEEL THE MUSIC 🎶"),
+    ("▅ ▇ ▄ ▆ ▇ ▄ ▅", "⚡ KEEP THE VIBE ALIVE ⚡"),
+    ("▆ ▄ ▇ ▄ ▆ ▇ ▄", "🎧 ENJOY UNLIMITED MUSIC 🎧"),
+    ("▂ ▆ ▄ ▇ ▄ ▆ ▂", "▶️ PLAY 24×7 MUSIC ▶️"),
+)
 
 _autoplay_managers: dict[int, dict] = {}
 _autoplay_manager_locks: dict[int, asyncio.Lock] = {}
 
 
 def _autoplay_manager_content(frame: int, enabled: bool) -> str:
-    top, tagline, footer, bottom = _AUTOPLAY_MANAGER_FRAMES[
+    equalizer, footer = _AUTOPLAY_MANAGER_FRAMES[
         frame % len(_AUTOPLAY_MANAGER_FRAMES)
     ]
 
-    status = "🟢 AUTOPLAY: ON" if enabled else "🔴 AUTOPLAY: OFF"
+    status = "🟢 ACTIVE" if enabled else "🔴 INACTIVE"
 
     return (
-        f"<b>{top}</b>\n\n"
-        "<b>🎧 JANNAT X MUSIC</b>\n"
-        "<b>⚙ AUTOPLAY MANAGER</b>\n\n"
-        f"<b>{tagline}</b>\n"
-        f"<code>{footer}</code>\n\n"
-        f"<b>{status}</b>\n\n"
-        f"<b>{bottom}</b>\n"
+        "<b>╭━━━━━━━━━━━━━━━━━━━━╮</b>\n"
+        "<b>       🎧 JANNAT X MUSIC</b>\n"
+        "<b>╰━━━━━━━━━━━━━━━━━━━━╯</b>\n\n"
+        "<b>     ✦ AUTOPLAY MANAGER ✦</b>\n\n"
+        f"<b>       {equalizer}</b>\n"
+        "<b>        ♪ MUSIC CONTROL ♪</b>\n\n"
+        f"<b>     ⚡ STATUS: {status}</b>\n\n"
+        "<b>━━━━━━━━━━━━━━━━━━━━</b>\n\n"
+        "<b>   🎶 ENJOY THE MUSIC!</b>\n\n"
+        "<b>   QUICK COMMANDS</b>\n\n"
+        "   <code>/autoplay on</code>\n"
+        "   └ Enable Autoplay\n\n"
+        "   <code>/autoplay off</code>\n"
+        "   └ Disable Autoplay\n\n"
+        "   ⏳ WAIT A WHILE TO RESPOND\n\n"
+        f"   <b>{footer}</b>\n\n"
+        "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
         + autoplay_manager_kb()
     )
 
