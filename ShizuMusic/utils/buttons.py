@@ -338,13 +338,8 @@ def player_controls_kb(
     return html
     
 def autoplay_manager_kb() -> str:
-    """Dedicated controls for the separate autoplay manager message."""
     return (
         _row(
-            _tg_btn("AUTOPLAY ON", "autoplay_mgr_on", "success", E_AUTOPLAY_ON),
-            _tg_btn("AUTOPLAY OFF", "autoplay_mgr_off", "danger", E_AUTOPLAY_OFF),
-        )
-        + _row(
             _tg_btn("CLOSE", "autoplay_mgr_close", "danger", E_CLOSE)
         )
     )
