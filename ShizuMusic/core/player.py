@@ -267,7 +267,21 @@ async def play_song(
         # remember the local copy so it is deleted when the song ends or is skipped
         song["file_path"] = media_path
 
-        except Exception as e:
+            # ─────────────────────────────────────────
+    # RESOLVE STREAM
+    # ─────────────────────────────────────────
+
+    is_video = song.get("video", False)
+
+    try:
+        if is_video:
+            media_path = await resolve_video_stream(url)
+        else:
+            media_path = await resolve_stream(url)
+
+        song["file_path"] = media_path
+
+    except Exception as e:
         try:
             remove_from_queue(chat_id, 0)
         except Exception:
@@ -278,6 +292,16 @@ async def play_song(
             rich_heading(lang["download_failed_title"], level=3)
             + rich_note(f"<code>{rich_esc(e)}</code>"),
         )
+
+        # Custom error sticker
+        try:
+            await bot.send_sticker(
+                chat_id,
+                "CAACAgUAAxkBAAESYktrKd7t3FRMMvQTCTZPu7NVDGCx9gACKBYAAuSf8VU5XDzKL64VfT0E"
+            )
+        except Exception as sticker_error:
+            LOGGER.warning(f"[sticker] Failed: {sticker_error}")
+
         return
 
     if not song.get("duration_seconds"):
