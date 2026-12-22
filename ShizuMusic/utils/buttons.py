@@ -315,10 +315,8 @@ def player_controls_kb(
     # no emoji inside the label text (🔁 / 🖼) — just "• ᴀᴜᴛᴏᴘʟᴀʏ | ᴏғғ •"
     import re as _re
     _no_emoji = lambda t: _re.sub(r"^[^\w]+", "", t or "").strip()
-    autoplay_label = "AUTOPLAY"
     thumb_label = _no_emoji(thumb_label)
-
-    html += (
+  html += (
         _row(
             _tg_btn(
                 autoplay_label,
