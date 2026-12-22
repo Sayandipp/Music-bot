@@ -197,24 +197,23 @@ def _autoplay_manager_content(frame: int, enabled: bool) -> str:
     return (
         "<b>╭━━━━━━━━━━━━━━━━━━━━╮</b>\n"
         "<b>       🎧 JANNAT X MUSIC</b>\n"
-        "<b>╰━━━━━━━━━━━━━━━━━━━━╯</b>\n\n"
-        "<b>     ✦ AUTOPLAY MANAGER ✦</b>\n\n"
+        "<b>╰━━━━━━━━━━━━━━━━━━━━╯</b>\n"
+        "<b>     ✦ AUTOPLAY MANAGER ✦</b>\n"
         f"<b>       {equalizer}</b>\n"
-        "<b>        ♪ MUSIC CONTROL ♪</b>\n\n"
-        f"<b>     ⚡ STATUS: {status}</b>\n\n"
-        "<b>━━━━━━━━━━━━━━━━━━━━</b>\n\n"
-        "<b>   🎶 ENJOY THE MUSIC!</b>\n\n"
-        "<b>   QUICK COMMANDS</b>\n\n"
+        "<b>        ♪ MUSIC CONTROL ♪</b>\n"
+        f"<b>     ⚡ STATUS: {status}</b>\n"
+        "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
+        "<b>   🎶 ENJOY THE MUSIC!</b>\n"
+        "<b>   QUICK COMMANDS</b>\n"
         "   <code>/autoplay on</code>\n"
-        "   └ Enable Autoplay\n\n"
+        "   └ Enable Autoplay\n"
         "   <code>/autoplay off</code>\n"
-        "   └ Disable Autoplay\n\n"
-        "   ⏳ WAIT A WHILE TO RESPOND\n\n"
-        f"   <b>{footer}</b>\n\n"
+        "   └ Disable Autoplay\n"
+        "   ⏳ WAIT A WHILE TO RESPOND\n"
+        f"   <b>{footer}</b>\n"
         "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
         + autoplay_manager_kb()
     )
-
 
 async def _animate_autoplay_manager(chat_id: int) -> None:
     """Continuously edit only the manager message; the player is never touched."""
