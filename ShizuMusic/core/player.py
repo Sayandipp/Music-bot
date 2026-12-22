@@ -278,16 +278,6 @@ async def play_song(
             rich_heading(lang["download_failed_title"], level=3)
             + rich_note(f"<code>{rich_esc(e)}</code>"),
         )
-
-        # Send custom error sticker
-        try:
-            await bot.send_sticker(
-                chat_id,
-                "CAACAgUAAxkBAAESYktrKd7t3FRMMvQTCTZPu7NVDGCx9gACKBYAAuSf8VU5XDzKL64VfT0E"
-            )
-        except Exception as sticker_error:
-            LOGGER.warning(f"[sticker] Failed: {sticker_error}")
-
         return
 
     if not song.get("duration_seconds"):
