@@ -352,8 +352,7 @@ async def play_song(
 
         # Remember local copy
         song["file_path"] = media_path
-
-    except Exception as e:
+            except Exception as e:
         try:
             remove_from_queue(chat_id, 0)
         except Exception:
@@ -373,6 +372,12 @@ async def play_song(
             )
         except Exception as sticker_error:
             LOGGER.warning(f"[sticker] Failed: {sticker_error}")
+
+        # Do not leave the animated loading panel behind after a failed download.
+        try:
+            await message.delete()
+        except Exception as loader_delete_error:
+            LOGGER.debug(f"[loader] failed to delete after download error: {loader_delete_error}")
 
         return
 
@@ -701,3 +706,4 @@ async def _chat_name(chat_id: int, message=None) -> str:
         return str(getattr(chat, "title", None) or getattr(chat, "first_name", None) or chat_id)
     except Exception:
         return str(chat_id)
+
