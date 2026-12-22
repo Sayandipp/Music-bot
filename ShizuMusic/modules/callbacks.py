@@ -144,42 +144,43 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
         await cbq.answer()
         return
 
-    # ── Admin check for playback controls ─────────────────────────────────────
-    if data in ("pause", "resume", "skip", "stop", "clear", "thumb_toggle", "autoplay_toggle"):
+    # ── Acknowledge player controls immediately ───────────────────────────────
+    # Telegram's callback spinner must not wait for VC, database, or stream work.
+    player_actions = ("pause", "resume", "skip", "stop", "clear", "thumb_toggle", "autoplay_toggle")
+    if data in player_actions:
+        await cbq.answer()
         if not await is_user_authorized(cbq):
-            await cbq.answer(lang["cb_admins_only"], show_alert=True)
+            # is_user_authorized sends the configured unauthorized notice.
             return
 
     # ── PAUSE ────────────────────────────────────────────────────────────
     if data == "pause":
         try:
             await call_py.pause(chat_id)
-            await cbq.answer(lang["cb_paused_toast"])
             await rich_send(
                 bot, chat_id,
                 rich_heading(lang["pause_title"], level=3)
                 + rich_note(lang["cb_by_footer"].format(user.mention)),
             )
         except Exception:
-            await cbq.answer(lang["cb_pause_failed_toast"], show_alert=True)
+            await rich_send(bot, chat_id, rich_note(lang["cb_pause_failed_toast"]))
 
     # ── RESUME ────────────────────────────────────────────────────────────
     elif data == "resume":
         try:
             await call_py.resume(chat_id)
-            await cbq.answer(lang["cb_resumed_toast"])
             await rich_send(
                 bot, chat_id,
                 rich_heading(lang["resume_title"], level=3)
                 + rich_note(lang["cb_by_footer"].format(user.mention)),
             )
         except Exception:
-            await cbq.answer(lang["cb_resume_failed_toast"], show_alert=True)
+            await rich_send(bot, chat_id, rich_note(lang["cb_resume_failed_toast"]))
 
     # ── SKIP ────────────────────────────────────────────────────────────
     elif data == "skip":
         if not queue_size(chat_id):
-            await cbq.answer(lang["cb_queue_empty_toast"], show_alert=True)
+            await rich_send(bot, chat_id, rich_note(lang["cb_queue_empty_toast"]))
             return
 
         skipped = pop_current(chat_id)
@@ -216,7 +217,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             except Exception:
                 pass
 
-            await cbq.answer(lang["cb_playing_next_toast"])
             dm = await rich_send(
                 bot, chat_id,
                 rich_heading(lang["next_track_title"], level=3)
@@ -227,12 +227,11 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             await play_song(chat_id, dm, nxt)
         else:
             await leave_vc(chat_id)
-            await cbq.answer(lang["cb_queue_empty_toast"], show_alert=True)
+            await rich_send(bot, chat_id, rich_note(lang["cb_queue_empty_toast"]))
 
     # ── STOP ────────────────────────────────────────────────────────────
     elif data == "stop":
         await leave_vc(chat_id)
-        await cbq.answer(lang["cb_stopped_toast"])
         await rich_send(
             bot, chat_id,
             rich_heading(lang["stop_stopped_title"], level=3)
@@ -242,7 +241,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
     # ── CLEAR ────────────────────────────────────────────────────────────
     elif data == "clear":
         clear_queue(chat_id)
-        await cbq.answer(lang["cb_queue_cleared_toast"])
         await rich_edit(
             cbq.message,
             rich_heading(lang["clear_cleared_title"], level=3)
@@ -253,7 +251,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
     elif data == "thumb_toggle":
         new_state = not is_thumbnail_enabled(chat_id)
         set_thumbnail_enabled(chat_id, new_state)
-        await cbq.answer(lang["thumb_enabled_toast"] if new_state else lang["thumb_disabled_toast"])
         # button flips now; the card itself changes from the next song
         await _refresh_player_kb(cbq, chat_id, lang)
 
@@ -262,7 +259,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
         from ShizuMusic.core.autoplay import toggle_autoplay
 
         enabled = toggle_autoplay(chat_id)
-        await cbq.answer(lang["autoplay_toggle_on_toast"] if enabled else lang["autoplay_toggle_off_toast"])
         await _refresh_player_kb(cbq, chat_id, lang)
 
     # ── CLOSE PLAYER PANEL (song keeps playing) ───────────────────────────
