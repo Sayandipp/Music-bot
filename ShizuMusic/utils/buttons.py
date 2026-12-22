@@ -304,10 +304,8 @@ def player_controls_kb(
     except Exception:
         autoplay_on = False
 
-    autoplay_label = (
-        _t(lang, "btn_autoplay_on", "ᴀᴜᴛᴏᴘʟᴀʏ | ᴏɴ") if autoplay_on
-        else _t(lang, "btn_autoplay_off", "ᴀᴜᴛᴏᴘʟᴀʏ | ᴏғғ")
-    )
+        # Permanent entry point to the separate Autoplay Manager.
+    autoplay_label = "AUTOPLAY"
     thumb_label = (
         _t(lang, "btn_thumb_on", "ᴛʜᴜᴍʙ | ᴏɴ") if thumb_on
         else _t(lang, "btn_thumb_off", "ᴛʜᴜᴍʙ | ᴏғғ")
@@ -317,7 +315,7 @@ def player_controls_kb(
     # no emoji inside the label text (🔁 / 🖼) — just "• ᴀᴜᴛᴏᴘʟᴀʏ | ᴏғғ •"
     import re as _re
     _no_emoji = lambda t: _re.sub(r"^[^\w]+", "", t or "").strip()
-    autoplay_label = _no_emoji(autoplay_label)
+    autoplay_label = "AUTOPLAY"
     thumb_label = _no_emoji(thumb_label)
 
     html += (
@@ -339,7 +337,17 @@ def player_controls_kb(
     )
     return html
     
-
+def autoplay_manager_kb() -> str:
+    """Dedicated controls for the separate autoplay manager message."""
+    return (
+        _row(
+            _tg_btn("AUTOPLAY ON", "autoplay_mgr_on", "success", E_AUTOPLAY_ON),
+            _tg_btn("AUTOPLAY OFF", "autoplay_mgr_off", "danger", E_AUTOPLAY_OFF),
+        )
+        + _row(
+            _tg_btn("CLOSE", "autoplay_mgr_close", "danger", E_CLOSE)
+        )
+    )
 
 
 def support_updates_pills(lang: Optional[dict] = None) -> str:
