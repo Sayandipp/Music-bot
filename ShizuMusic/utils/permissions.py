@@ -23,23 +23,48 @@ def _auth_collection():
     return db["authorized_users"] if db is not None else None
 
 
-def _is_saved_authorized(chat_id: int, user_id: int) -> bool:
+def _get_auth_data(chat_id: int) -> dict:
     col = _auth_collection()
     if col is None:
-        return False
+        return {}
     try:
-        return col.find_one(
-            {"_id": int(chat_id), "users": int(user_id)},
-            {"_id": 1},
-        ) is not None
+        return col.find_one({"_id": int(chat_id)}) or {}
     except Exception:
-        return False
+        return {}
+
+
+def _is_saved_authorized(chat_id: int, user_id: int) -> bool:
+    data = _get_auth_data(chat_id)
+    return bool(data.get("all")) or int(user_id) in data.get("users", [])
+
+
+async def _notify_unauthorized(
+    obj: Union[Message, CallbackQuery],
+    message: Message,
+    user,
+) -> None:
+    """Tell a non-authorized member how to request access."""
+    try:
+        text = (
+            f"{user.mention}, you are not authorized to control the music.\n"
+            "Please ask a group admin to authorize you using /auth."
+        )
+        if isinstance(obj, CallbackQuery):
+            await obj.answer(
+                "You are not authorized. Ask a group admin to use /auth.",
+                show_alert=True,
+            )
+            await bot.send_message(message.chat.id, text)
+        else:
+            await message.reply_text(text)
+    except Exception:
+        pass
 
 
 async def is_user_authorized(obj: Union[Message, CallbackQuery]) -> bool:
     """
-    Music controls are available to the bot owner, group admins and
-    users authorized with /auth in the current group.
+    Music controls are available to the bot owner, group admins,
+    explicitly authorized users, or everyone when /auth all is enabled.
     """
     if isinstance(obj, CallbackQuery):
         message = obj.message
@@ -56,24 +81,40 @@ async def is_user_authorized(obj: Union[Message, CallbackQuery]) -> bool:
     if user.id in TRUSTED_IDS:
         return True
 
-    if message.chat.type not in (ChatType.SUPERGROUP, ChatType.GROUP, ChatType.CHANNEL):
+    if message.chat.type not in (
+        ChatType.SUPERGROUP,
+        ChatType.GROUP,
+        ChatType.CHANNEL,
+    ):
         return False
 
     try:
-        member = await message._client.get_chat_member(message.chat.id, user.id)
-        if member.status in (ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR):
+        member = await message._client.get_chat_member(
+            message.chat.id, user.id
+        )
+        if member.status in (
+            ChatMemberStatus.OWNER,
+            ChatMemberStatus.ADMINISTRATOR,
+        ):
             return True
     except Exception:
         pass
 
-    return _is_saved_authorized(message.chat.id, user.id)
+    allowed = _is_saved_authorized(message.chat.id, user.id)
+    if not allowed:
+        await _notify_unauthorized(obj, message, user)
+    return allowed
 
 
 async def _is_group_admin(message: Message) -> bool:
     if not message.from_user:
         return False
+    if message.from_user.id in TRUSTED_IDS:
+        return True
     try:
-        member = await bot.get_chat_member(message.chat.id, message.from_user.id)
+        member = await bot.get_chat_member(
+            message.chat.id, message.from_user.id
+        )
         return member.status in (
             ChatMemberStatus.OWNER,
             ChatMemberStatus.ADMINISTRATOR,
@@ -94,26 +135,118 @@ async def _require_group_admin(message: Message) -> bool:
     return False
 
 
+async def _show_auth_usage(message: Message) -> None:
+    body = (
+        "AUTH USER       /auth (reply to user)\n"
+        "AUTH ALL        /auth all\n"
+        "AUTH LIST       /auth list\n"
+        "UNAUTH USER     /unauth (reply to user)\n"
+        "UNAUTH ALL      /unauth all\n\n"
+        "Reply to a member's message with /auth or /unauth "
+        "to grant or remove their music-control access."
+    )
+    await rich_send(
+        bot,
+        message.chat.id,
+        rich_heading("ᴀᴜᴛʜ sʏsᴛᴇᴍ — ᴜsᴀɢᴇ", level=3)
+        + rich_note(body),
+    )
+
+
+async def _show_auth_list(message: Message) -> None:
+    col = _auth_collection()
+    if col is None:
+        await rich_send(
+            bot,
+            message.chat.id,
+            rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ", level=3)
+            + rich_note("MongoDB is not connected."),
+        )
+        return
+
+    try:
+        doc = col.find_one({"_id": int(message.chat.id)}) or {}
+        user_ids = doc.get("users", [])
+        all_enabled = bool(doc.get("all", False))
+    except Exception:
+        doc = {}
+        user_ids = []
+        all_enabled = False
+
+    lines = []
+    if all_enabled:
+        lines.append("✅ ALL GROUP MEMBERS CAN CONTROL MUSIC.")
+    if user_ids:
+        lines.append("\nAUTHORIZED USERS:")
+        for number, user_id in enumerate(user_ids, 1):
+            try:
+                user = await bot.get_users(int(user_id))
+                lines.append(f"{number}. {user.mention} <code>({user_id})</code>")
+            except Exception:
+                lines.append(f"{number}. <code>{user_id}</code>")
+    if not lines:
+        lines.append("No authorized users in this group.")
+
+    await rich_send(
+        bot,
+        message.chat.id,
+        rich_heading("ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴍᴜsɪᴄ ᴄᴏɴᴛʀᴏʟʟᴇʀs", level=3)
+        + rich_note("\n".join(lines)),
+    )
+
+
 @bot.on_message(filters.group & filters.command("auth"))
 async def auth_user_command(_, message: Message):
     if not await _require_group_admin(message):
         return
 
+    args = message.command[1:]
+
+    if args and args[0].lower() == "all":
+        col = _auth_collection()
+        if col is None:
+            await rich_send(
+                bot, message.chat.id,
+                rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ", level=3)
+                + rich_note("MongoDB is not connected; authorization was not changed."),
+            )
+            return
+        try:
+            col.update_one(
+                {"_id": int(message.chat.id)},
+                {"$set": {"all": True}},
+                upsert=True,
+            )
+            await rich_send(
+                bot, message.chat.id,
+                rich_heading("ᴀᴜᴛʜᴏʀɪᴢᴇᴅ — ᴀʟʟ ᴍᴇᴍʙᴇʀs", level=3)
+                + rich_note("All group members can now control the music."),
+            )
+        except Exception:
+            await rich_send(
+                bot, message.chat.id,
+                rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴇʀʀᴏʀ", level=3)
+                + rich_note("Could not enable authorization for all members."),
+            )
+        return
+
+    if args and args[0].lower() == "list":
+        await _show_auth_list(message)
+        return
+
+    if args:
+        await _show_auth_usage(message)
+        return
+
     reply = message.reply_to_message
     if not reply or not reply.from_user:
-        await rich_send(
-            bot,
-            message.chat.id,
-            rich_heading("ʀᴇᴘʟʏ ʀᴇǫᴜɪʀᴇᴅ", level=3)
-            + rich_note("Reply to a user's message with /auth to allow music controls."),
-        )
+        await _show_auth_usage(message)
         return
 
     target = reply.from_user
     if target.is_bot:
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ɪɴᴠᴀʟɪᴅ ᴜsᴇʀ", level=3)
             + rich_note("Bots cannot be authorized."),
         )
@@ -122,8 +255,7 @@ async def auth_user_command(_, message: Message):
     col = _auth_collection()
     if col is None:
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ", level=3)
             + rich_note("MongoDB is not connected; authorization was not saved."),
         )
@@ -136,15 +268,13 @@ async def auth_user_command(_, message: Message):
             upsert=True,
         )
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴜsᴇʀ ᴀᴜᴛʜᴏʀɪᴢᴇᴅ", level=3)
             + rich_note(f"{target.mention} can now control music in this group."),
         )
     except Exception:
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴇʀʀᴏʀ", level=3)
             + rich_note("Could not save this authorization."),
         )
@@ -155,82 +285,67 @@ async def unauth_user_command(_, message: Message):
     if not await _require_group_admin(message):
         return
 
-    reply = message.reply_to_message
-    if not reply or not reply.from_user:
-        await rich_send(
-            bot,
-            message.chat.id,
-            rich_heading("ʀᴇᴘʟʏ ʀᴇǫᴜɪʀᴇᴅ", level=3)
-            + rich_note("Reply to the user's message with /unauth to remove access."),
-        )
-        return
-
+    args = message.command[1:]
     col = _auth_collection()
     if col is None:
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ", level=3)
             + rich_note("MongoDB is not connected; authorization was not changed."),
         )
         return
 
+    if args and args[0].lower() == "all":
+        try:
+            col.update_one(
+                {"_id": int(message.chat.id)},
+                {"$set": {"all": False, "users": []}},
+                upsert=True,
+            )
+            await rich_send(
+                bot, message.chat.id,
+                rich_heading("ᴀʟʟ ᴀᴜᴛʜᴏʀɪᴢᴀᴛɪᴏɴs ʀᴇᴍᴏᴠᴇᴅ", level=3)
+                + rich_note("All members and individually authorized users have lost music-control access."),
+            )
+        except Exception:
+            await rich_send(
+                bot, message.chat.id,
+                rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴇʀʀᴏʀ", level=3)
+                + rich_note("Could not remove all authorizations."),
+            )
+        return
+
+    if args:
+        await _show_auth_usage(message)
+        return
+
+    reply = message.reply_to_message
+    if not reply or not reply.from_user:
+        await _show_auth_usage(message)
+        return
+
+    target = reply.from_user
     try:
         col.update_one(
             {"_id": int(message.chat.id)},
-            {"$pull": {"users": int(reply.from_user.id)}},
+            {"$pull": {"users": int(target.id)}},
+            upsert=True,
         )
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴀᴜᴛʜᴏʀɪᴢᴀᴛɪᴏɴ ʀᴇᴍᴏᴠᴇᴅ", level=3)
-            + rich_note(f"{reply.from_user.mention} can no longer control music here."),
+            + rich_note(f"{target.mention} can no longer control music here."),
         )
     except Exception:
         await rich_send(
-            bot,
-            message.chat.id,
+            bot, message.chat.id,
             rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴇʀʀᴏʀ", level=3)
             + rich_note("Could not update this authorization."),
         )
 
 
 @bot.on_message(filters.group & filters.command("authusers"))
-async def auth_users_command(_, message: Message):
+async def auth_users_legacy_command(_, message: Message):
     if not await _require_group_admin(message):
         return
-
-    col = _auth_collection()
-    if col is None:
-        await rich_send(
-            bot,
-            message.chat.id,
-            rich_heading("ᴅᴀᴛᴀʙᴀsᴇ ᴜɴᴀᴠᴀɪʟᴀʙʟᴇ", level=3)
-            + rich_note("MongoDB is not connected."),
-        )
-        return
-
-    try:
-        doc = col.find_one({"_id": int(message.chat.id)}, {"users": 1}) or {}
-        user_ids = doc.get("users", [])
-    except Exception:
-        user_ids = []
-
-    if not user_ids:
-        body = "No authorized users in this group."
-    else:
-        lines = []
-        for number, user_id in enumerate(user_ids, 1):
-            try:
-                user = await bot.get_users(int(user_id))
-                lines.append(f"{number}. {user.mention} <code>({user_id})</code>")
-            except Exception:
-                lines.append(f"{number}. <code>{user_id}</code>")
-        body = "\n".join(lines)
-
-    await rich_send(
-        bot,
-        message.chat.id,
-        rich_heading("ᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴍᴜsɪᴄ ᴄᴏɴᴛʀᴏʟʟᴇʀs", level=3)
-        + rich_note(body),
-    )
+    await _show_auth_list(message)
