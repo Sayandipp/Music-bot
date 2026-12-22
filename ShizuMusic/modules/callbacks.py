@@ -1,3 +1,4 @@
+
 # ═══════════════════════════════════════════════════════════════
 #                     🎵 SHIZUMUSIC
 #
@@ -9,7 +10,6 @@
 #
 #           Copyright © 2026 Bad Munda. All rights reserved.
 #
-#              
 # ═══════════════════════════════════════════════════════════════
 
 import asyncio
@@ -50,11 +50,12 @@ from nextgram import (
     sanitize_display_name,
 )
 
+
 def _category_html(lang: dict, title: str, desc: str, rows, photo: str = None) -> str:
     """title/desc/rows + photo -> photo + heading + description + Command/Description table + pills."""
     html = ""
     if photo:
-            html += rich_img(photo)
+        html += rich_img(photo)
     return (
         html
         + rich_heading(title, level=3)
@@ -115,7 +116,6 @@ async def _refresh_player_kb(cbq: CallbackQuery, chat_id: int, lang: dict) -> No
 
         content = get_panel_content(chat_id, cbq.message.id)
         if content is None and song:
-            # Settings are already cached by the toggle handlers.
             content = _now_playing_content(
                 song, lang, is_thumbnail_enabled(chat_id)
             )
@@ -123,14 +123,11 @@ async def _refresh_player_kb(cbq: CallbackQuery, chat_id: int, lang: dict) -> No
         if content is None:
             return
 
-        # Rich buttons are embedded in the message body, so an in-place
-        # rich edit is required. Do not delete/recreate or send plain text.
         await rich_edit(
             cbq.message,
             content + player_controls_kb(elapsed, total, chat_id, lang),
         )
     except Exception:
-        # Keep the existing behavior for deleted/unchanged Telegram messages.
         pass
 
 
@@ -174,7 +171,6 @@ async def _set_autoplay_nonblocking(chat_id: int, enabled: bool) -> bool:
     return enabled
 
 
-
 _AUTOPLAY_MANAGER_FRAMES = (
     ("▂ ▄ ▆ ▄ ▆ ▄ ▂", "✨ MUSIC NEVER STOPS ✨"),
     ("▃ ▅ ▇ ▅ ▃ ▅ ▇", "🎶 FEEL THE MUSIC 🎶"),
@@ -215,9 +211,9 @@ def _autoplay_manager_content(frame: int, enabled: bool) -> str:
         + autoplay_manager_kb()
     )
 
+
 async def _animate_autoplay_manager(chat_id: int) -> None:
     """Continuously edit only the manager message; the player is never touched."""
-
     try:
         while True:
             await asyncio.sleep(1.2)
@@ -228,7 +224,6 @@ async def _animate_autoplay_manager(chat_id: int) -> None:
                 return
 
             async with state["lock"]:
-
                 if _autoplay_managers.get(chat_id) is not state:
                     return
 
@@ -248,6 +243,42 @@ async def _animate_autoplay_manager(chat_id: int) -> None:
         raise
 
 
+async def _expire_autoplay_manager(chat_id: int, state: dict) -> None:
+    """Delete the complete autoplay manager 15 seconds after it was opened.
+
+    Button presses and animation edits do not restart this timer.
+    """
+    try:
+        await asyncio.sleep(15)
+
+        manager_lock = _autoplay_manager_locks.setdefault(
+            chat_id, asyncio.Lock()
+        )
+
+        async with manager_lock:
+            if _autoplay_managers.get(chat_id) is not state:
+                return
+
+            _autoplay_managers.pop(chat_id, None)
+
+            animation_task = state.get("task")
+
+            if animation_task and animation_task is not asyncio.current_task():
+                animation_task.cancel()
+                try:
+                    await animation_task
+                except asyncio.CancelledError:
+                    pass
+
+            try:
+                await state["message"].delete()
+            except Exception:
+                pass
+
+    except asyncio.CancelledError:
+        raise
+
+
 # ══════════════════════════════════════════════════════════════════
 #  MAIN CALLBACK HANDLER
 # ══════════════════════════════════════════════════════════════════
@@ -255,38 +286,36 @@ async def _animate_autoplay_manager(chat_id: int) -> None:
 @bot.on_callback_query()
 async def on_callback(client, cbq: CallbackQuery) -> None:
 
-    # a player panel of a linked channel sits in the group but controls the channel VC
     chat_id = panel_target(cbq.message.chat.id, cbq.message.id)
-    user    = cbq.from_user
-    data    = cbq.data
-    lang    = chat_strings(chat_id)
+    user = cbq.from_user
+    data = cbq.data
+    lang = chat_strings(chat_id)
 
-    # ── Block check ──────────────────────────────────────────────────────────
+    # ── Block check ─────────────────────────────────────────────────────
     if user and is_user_blocked_db(user.id):
         await cbq.answer()
         return
 
-    # ── Acknowledge player controls immediately ───────────────────────────────
-    # Telegram's callback spinner must not wait for VC, database, or stream work.
+    # ── Acknowledge player controls immediately ─────────────────────────
     player_actions = (
-    "pause",
-    "resume",
-    "skip",
-    "stop",
-    "clear",
-    "thumb_toggle",
-    "autoplay_toggle",
-    "autoplay_mgr_on",
-    "autoplay_mgr_off",
-    "autoplay_mgr_close",
+        "pause",
+        "resume",
+        "skip",
+        "stop",
+        "clear",
+        "thumb_toggle",
+        "autoplay_toggle",
+        "autoplay_mgr_on",
+        "autoplay_mgr_off",
+        "autoplay_mgr_close",
     )
+
     if data in player_actions:
         await cbq.answer()
         if not await is_user_authorized(cbq):
-            # is_user_authorized sends the configured unauthorized notice.
             return
 
-    # ── PAUSE ────────────────────────────────────────────────────────────
+    # ── PAUSE ───────────────────────────────────────────────────────────
     if data == "pause":
         try:
             await call_py.pause(chat_id)
@@ -298,7 +327,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
         except Exception:
             await rich_send(bot, chat_id, rich_note(lang["cb_pause_failed_toast"]))
 
-    # ── RESUME ────────────────────────────────────────────────────────────
+    # ── RESUME ──────────────────────────────────────────────────────────
     elif data == "resume":
         try:
             await call_py.resume(chat_id)
@@ -335,7 +364,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
         nxt = peek_current(chat_id)
 
         if not nxt:
-            # queue is empty: let AutoPlay (if ON) add one related song
             try:
                 from ShizuMusic.core.autoplay import autoplay_next
                 if await autoplay_next(chat_id, skipped):
@@ -371,7 +399,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             + rich_note(lang["cb_by_footer"].format(user.mention)),
         )
 
-    # ── CLEAR ────────────────────────────────────────────────────────────
+    # ── CLEAR ───────────────────────────────────────────────────────────
     elif data == "clear":
         clear_queue(chat_id)
         await rich_edit(
@@ -380,9 +408,10 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             + rich_note(lang["cb_by_footer"].format(user.mention)),
         )
 
-    # ── THUMBNAIL ON/OFF (button on the player) ───────────────────────────
+    # ── THUMBNAIL ON/OFF ───────────────────────────────────────────────
     elif data == "thumb_toggle":
         lock = _player_toggle_locks.setdefault(chat_id, asyncio.Lock())
+
         async with lock:
             current_state = await asyncio.to_thread(
                 is_thumbnail_enabled, chat_id
@@ -393,11 +422,9 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                 set_thumbnail_enabled, chat_id, new_state
             )
 
-            # The thumbnail image itself changes from the next song.
-            # Only refresh the existing rich player message/buttons.
             await _refresh_player_kb(cbq, chat_id, lang)
 
-        # ── OPEN THE SEPARATE AUTOPLAY MANAGER ────────────────────────────────
+    # ── OPEN THE SEPARATE AUTOPLAY MANAGER ──────────────────────────────
     elif data == "autoplay_toggle":
 
         lock = _autoplay_manager_locks.setdefault(
@@ -405,8 +432,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
         )
 
         async with lock:
-
-            # Prevent duplicate manager messages.
             if chat_id in _autoplay_managers:
                 return
 
@@ -419,8 +444,6 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             )
 
             if manager_message:
-
-                # Preserve linked-channel callback routing.
                 register_panel(
                     manager_message.chat.id,
                     manager_message.id,
@@ -433,17 +456,23 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                     "frame": 0,
                     "lock": asyncio.Lock(),
                     "task": None,
+                    "expire_task": None,
                 }
 
                 _autoplay_managers[chat_id] = state
 
-                # Start exactly one animation task.
+                # Animation and fixed 15-second expiry timer.
+                # ON/OFF presses never restart the expiry timer.
                 state["task"] = asyncio.create_task(
                     _animate_autoplay_manager(chat_id)
                 )
 
+                state["expire_task"] = asyncio.create_task(
+                    _expire_autoplay_manager(chat_id, state)
+                )
 
-    # ── AUTOPLAY MANAGER ON/OFF ───────────────────────────────────────────
+
+    # ── AUTOPLAY MANAGER ON/OFF ────────────────────────────────────────
     elif data in ("autoplay_mgr_on", "autoplay_mgr_off"):
 
         state = _autoplay_managers.get(chat_id)
@@ -463,6 +492,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             )
 
             # Edit ONLY the manager message.
+            # The 15-second timer is NOT restarted.
             await rich_edit(
                 cbq.message,
                 _autoplay_manager_content(
@@ -471,8 +501,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                 ),
             )
 
-
-    # ── CLOSE ONLY THE AUTOPLAY MANAGER ───────────────────────────────────
+    # ── CLOSE ONLY THE AUTOPLAY MANAGER ────────────────────────────────
     elif data == "autoplay_mgr_close":
 
         lock = _autoplay_manager_locks.setdefault(
@@ -483,14 +512,19 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
 
             state = _autoplay_managers.pop(chat_id, None)
 
-            if state and state.get("task"):
+            if state:
+                # Stop both background tasks.
+                for task_name in ("task", "expire_task"):
 
-                state["task"].cancel()
+                    task = state.get(task_name)
 
-                try:
-                    await state["task"]
-                except asyncio.CancelledError:
-                    pass
+                    if task and task is not asyncio.current_task():
+                        task.cancel()
+
+                        try:
+                            await task
+                        except asyncio.CancelledError:
+                            pass
 
             # Delete ONLY the manager message.
             try:
@@ -498,67 +532,84 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             except Exception:
                 pass
 
-    # ── CLOSE PLAYER PANEL (song keeps playing) ───────────────────────────
+    # ── CLOSE PLAYER PANEL (song keeps playing) ────────────────────────
     elif data == "close_player":
         await cbq.answer()
+
         try:
             from ShizuMusic.core.player import mark_panel_closed
             mark_panel_closed(chat_id, cbq.message.id)
         except Exception:
             pass
+
         try:
             await cbq.message.delete()
         except Exception:
             pass
+
         try:
             note = await rich_send(
                 bot, chat_id,
                 rich_note(lang["player_closed_by"].format(user.mention)),
             )
+
             await asyncio.sleep(2)
             await note.delete()
+
         except Exception:
             pass
 
-    # ── NOOP ────────────────────────────────────────────────────────────
+    # ── NOOP ───────────────────────────────────────────────────────────
     elif data == "noop":
         await cbq.answer()
 
-    # ── CLOSE HELP ──────────────────────────────────────────────────────────
+    # ── CLOSE HELP ────────────────────────────────────────────────────
     elif data == "close_help":
         await cbq.answer()
+
         try:
             await cbq.message.delete()
         except Exception:
             pass
 
-    # ── HELP ────────────────────────────────────────────────────────────
+    # ── HELP ───────────────────────────────────────────────────────────
     elif data == "show_help":
         await cbq.answer()
-        uid  = cbq.from_user.id
+
+        uid = cbq.from_user.id
         name = sanitize_display_name(cbq.from_user.first_name)
         photo = random.choice(config.START_PHOTOS)
+
         content = (
             rich_heading(lang["help_pick_category_title"], level=3)
             + rich_img(photo)
-            + rich_note(lang["help_pick_category_note"].format(uid, rich_esc(name)))
-            + rich_details(
-                    lang["help_features_heading"],
-                    rich_table(lang["onboarding_features_headers"], lang["help_features_rows"]),
-                    open=True,
+            + rich_note(
+                lang["help_pick_category_note"].format(
+                    uid, rich_esc(name)
                 )
+            )
+            + rich_details(
+                lang["help_features_heading"],
+                rich_table(
+                    lang["onboarding_features_headers"],
+                    lang["help_features_rows"],
+                ),
+                open=True,
+            )
             + rich_note(lang["onboarding_powered_by"])
             + support_updates_pills(lang)
         )
+
         kb = help_menu_home_kb(lang)
+
         if getattr(cbq.message, "photo", None):
-            # /start's message is a photo — can't edit its caption into a
-            # true rich message, so swap it out for one.
             try:
                 await cbq.message.delete()
             except Exception:
                 pass
+
             await rich_send(bot, chat_id, content + kb)
+
         else:
             await rich_edit(cbq.message, content + kb)
 
@@ -567,34 +618,58 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
 
     elif data.startswith("help_"):
         await cbq.answer()
+
         photo = random.choice(config.START_PHOTOS)
         help_data = lang["help_categories"].get(data)
+
         if help_data:
             rows = list(help_data["rows"])
+
             if data == "help_play":
-                # dynamic, config-driven — can't be baked into the static yml text
                 rows = rows + [
-                    (lang["help_play_max_duration"],
-                     lang["help_play_max_duration_val"].format(config.MAX_DURATION_SECONDS // 60)),
-                    (lang["help_play_queue_limit"],
-                     lang["help_play_queue_limit_val"].format(config.QUEUE_LIMIT)),
+                    (
+                        lang["help_play_max_duration"],
+                        lang["help_play_max_duration_val"].format(
+                            config.MAX_DURATION_SECONDS // 60
+                        ),
+                    ),
+                    (
+                        lang["help_play_queue_limit"],
+                        lang["help_play_queue_limit_val"].format(
+                            config.QUEUE_LIMIT
+                        ),
+                    ),
                     tuple(lang["help_thumbnail_row"]),
                 ]
-            text = _category_html(lang, help_data["title"], help_data["desc"], rows, photo)
-            await rich_edit(cbq.message, text + help_back_kb(lang))
+
+            text = _category_html(
+                lang,
+                help_data["title"],
+                help_data["desc"],
+                rows,
+                photo,
+            )
+
+            await rich_edit(
+                cbq.message,
+                text + help_back_kb(lang),
+            )
 
 
-# ── Go back to start message ───────────────────────────────────────────────────
+# ── Go back to start message ──────────────────────────────────────────
 
 async def _go_back(cbq: CallbackQuery, lang: dict) -> None:
     await cbq.answer()
-    uid  = cbq.from_user.id
+
+    uid = cbq.from_user.id
     name = sanitize_display_name(cbq.from_user.first_name)
     photo = random.choice(config.START_PHOTOS)
 
-    caption = rich_img(photo) + _onboarding_body(lang, uid, name)
-    kb = start_private_kb(lang)
+    caption = rich_img(photo) + _onboarding_body(
+        lang, uid, name
+    )
 
+    kb = start_private_kb(lang)
     chat_id = cbq.message.chat.id
 
     try:
@@ -602,5 +677,9 @@ async def _go_back(cbq: CallbackQuery, lang: dict) -> None:
     except Exception:
         pass
 
-    await rich_send(bot, chat_id, caption + kb)
+    await rich_send(
+        bot,
+        chat_id,
+        caption + kb,
+    )
     
