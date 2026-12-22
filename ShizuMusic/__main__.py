@@ -183,7 +183,9 @@ if __name__ == "__main__":
             BotCommand("cresume", "✧ ʀᴇsᴜᴍᴇ ᴄʜᴀɴɴᴇʟ ✧"),
             BotCommand("cskip", "✧ sᴋɪᴘ ɪɴ ᴄʜᴀɴɴᴇʟ ✧"),
             BotCommand("cstop", "✧ sᴛᴏᴘ ᴄʜᴀɴɴᴇʟ ✧"),
-            BotCommand("thumbnail", "✧ sᴏɴɢ ᴛʜᴜᴍʙɴᴀɪʟ ᴏɴ/ᴏғғ ✧"),
+            BotCommand("auth", "✧ ᴀᴜᴛʜᴏʀɪᴢᴇ ᴍᴜsɪᴄ ᴄᴏɴᴛʀᴏʟ ✧"),
+            BotCommand("unauth", "✧ ʀᴇᴍᴏᴠᴇ ᴍᴜsɪᴄ ᴀᴜᴛʜ ✧"),
+            BotCommand("queue", "✧ sʜᴏᴡ ᴘʟᴀʏʙᴀᴄᴋ ǫᴜᴇᴜᴇ ✧"),
             BotCommand("repo",   "✧ sᴏᴜʀᴄᴇ ᴍᴜsɪᴄ ʙᴏᴛ ✧"),
         ])
         LOGGER.info("Bot commands set")
