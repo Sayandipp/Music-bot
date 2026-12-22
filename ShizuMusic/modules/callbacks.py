@@ -205,7 +205,7 @@ def _autoplay_manager_content(frame: int, enabled: bool) -> str:
         "   └ Enable Autoplay\n"
         "   <code>/autoplay off</code>\n"
         "   └ Disable Autoplay\n"
-        "   ⏳ WAIT A WHILE TO RESPOND\n"
+        "   ⏳ THIS PANEL WILL AUTO DELETE IN 20 SECONDS\n"
         f"   <b>{footer}</b>\n"
         "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
         + autoplay_manager_kb()
@@ -249,7 +249,7 @@ async def _expire_autoplay_manager(chat_id: int, state: dict) -> None:
     Button presses and animation edits do not restart this timer.
     """
     try:
-        await asyncio.sleep(15)
+        await asyncio.sleep(20)
 
         manager_lock = _autoplay_manager_locks.setdefault(
             chat_id, asyncio.Lock()
