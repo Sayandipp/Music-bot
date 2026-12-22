@@ -27,6 +27,7 @@ from ShizuMusic.utils.buttons import (
     help_back_kb,
     help_menu_home_kb,
     player_controls_kb,
+    autoplay_manager_kb,
     start_private_kb,
     support_updates_pills,
 )
