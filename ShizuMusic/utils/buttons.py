@@ -304,19 +304,21 @@ def player_controls_kb(
     except Exception:
         autoplay_on = False
 
-        # Permanent entry point to the separate Autoplay Manager.
+            # Permanent entry point to the separate Autoplay Manager.
     autoplay_label = "AUTOPLAY"
+
     thumb_label = (
         _t(lang, "btn_thumb_on", "ᴛʜᴜᴍʙ | ᴏɴ") if thumb_on
         else _t(lang, "btn_thumb_off", "ᴛʜᴜᴍʙ | ᴏғғ")
     )
     close_label = _t(lang, "btn_close", "⌯ ᴄʟᴏsᴇ ⌯")
 
-    # no emoji inside the label text (🔁 / 🖼) — just "• ᴀᴜᴛᴏᴘʟᴀʏ | ᴏғғ •"
+    # Remove leading emoji from thumbnail label.
     import re as _re
     _no_emoji = lambda t: _re.sub(r"^[^\w]+", "", t or "").strip()
     thumb_label = _no_emoji(thumb_label)
-  html += (
+
+    html += (
         _row(
             _tg_btn(
                 autoplay_label,
