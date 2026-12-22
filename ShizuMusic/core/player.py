@@ -352,7 +352,7 @@ async def play_song(
 
         # Remember local copy
         song["file_path"] = media_path
-            except Exception as e:
+    except Exception as e:
         try:
             remove_from_queue(chat_id, 0)
         except Exception:
