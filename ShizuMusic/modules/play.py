@@ -41,6 +41,47 @@ from nextgram import (
 )
 from ShizuMusic.utils.youtube import search_yt
 
+
+# ── /queue command ────────────────────────────────────────────────────────────
+
+@bot.on_message(
+    filters.group
+    & filters.command("queue")
+    & group_allowed
+    & user_allowed
+)
+async def queue_handler(_, message: Message) -> None:
+    chat_id = await target_chat(message)
+    if chat_id is None:
+        return
+
+    songs = get_queue(chat_id)
+
+    if not songs:
+        await rich_send(
+            bot, chat_id,
+            rich_note("🎵 Queue is empty.")
+        )
+        return
+
+    rows = []
+    for index, song in enumerate(songs, 1):
+        title = rich_esc(short(song.get("title", "Unknown")))
+        duration = rich_esc(song.get("duration", "?"))
+        requester = rich_esc(song.get("requester", "Unknown"))
+
+        rows.append((
+            f"{index}. {title}",
+            f"{duration} | {requester}"
+        ))
+
+    await rich_send(
+        bot, chat_id,
+        rich_heading(f"🎵 QUEUE ({len(songs)} songs)", level=3)
+        + rich_kv_table(rows),
+    )
+    
+
 # ── Blocked words ──────────────────────────────────────────────────────────────
 BLOCKED_WORDS = [
     "porn", "xxx", "xnxx", "xvideos",
