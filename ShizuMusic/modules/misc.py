@@ -47,7 +47,7 @@ async def repo_cmd(_, message: Message) -> None:
 
     content = (
         rich_heading(lang["repo_title"], level=3)
-        + "<p>❍ ᴏᴘᴇɴ sᴏᴜʀᴄᴇ ᴍᴜsɪᴄ ʙᴏᴛ, ᴅᴇᴠᴇʟᴏᴘᴇᴅ ʙʏ <b>ʙᴀᴅ ᴍᴜɴᴅᴀ</b> ❤️</p>"
+        + "<p>❍ ᴀᴅᴠᴀɴᴄᴇᴅ ᴍᴜsɪᴄ sᴛʀᴇᴀᴍɪɴɢ ʙᴏᴛ, ᴘᴏᴡᴇʀᴇᴅ ʙʏ <b>ɢʀᴇʏ sᴏᴜʟ</b> ❤️
         + rich_details(
             "⚡ ʜᴏsᴛɪɴɢ sᴜᴘᴘᴏʀᴛ",
             rich_kv_table([
