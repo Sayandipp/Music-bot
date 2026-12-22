@@ -297,26 +297,20 @@ def player_controls_kb(
     if chat_id is None:
         return html
 
-    thumb_on = is_thumbnail_enabled(chat_id)
+    
+
+    
+    if chat_id is None:
+        return html
+
     try:
         from ShizuMusic.core.autoplay import is_autoplay
         autoplay_on = is_autoplay(chat_id)
     except Exception:
         autoplay_on = False
 
-            # Permanent entry point to the separate Autoplay Manager.
     autoplay_label = "AUTOPLAY"
-
-    thumb_label = (
-        _t(lang, "btn_thumb_on", "ᴛʜᴜᴍʙ | ᴏɴ") if thumb_on
-        else _t(lang, "btn_thumb_off", "ᴛʜᴜᴍʙ | ᴏғғ")
-    )
     close_label = _t(lang, "btn_close", "⌯ ᴄʟᴏsᴇ ⌯")
-
-    # Remove leading emoji from thumbnail label.
-    import re as _re
-    _no_emoji = lambda t: _re.sub(r"^[^\w]+", "", t or "").strip()
-    thumb_label = _no_emoji(thumb_label)
 
     html += (
         _row(
@@ -326,16 +320,12 @@ def player_controls_kb(
                 random_style(),
                 "5219834485389927168" if autoplay_on else "5407085262675138025",
             ),
-            _tg_btn(
-                thumb_label,
-                "thumb_toggle",
-                random_style(),
-                "5219834485389927168" if thumb_on else "5407085262675138025",
-            ),
+            _tg_btn("QUEUE", "queue_show", random_style(), "5926907555396718571"),
         )
         + _row(_tg_btn(close_label, "close_player", "danger", "5122933683820430249"))
     )
     return html
+
     
 def autoplay_manager_kb() -> str:
     return (
