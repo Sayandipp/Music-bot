@@ -19,6 +19,7 @@ import random
 import re
 import shutil
 import sys
+from urllib.parse import urlparse, parse_qs
 from typing import Optional, Union
 
 import aiofiles
@@ -499,59 +500,117 @@ async def resolve_video_stream(url: str) -> str:
 # PUBLIC — YOUTUBE SEARCH / METADATA
 # ═════════════════════════════════════════════════════════════════════════════
 
+def _is_youtube_url(value: str) -> bool:
+    """Return True only for supported YouTube video/playlist URLs."""
+    try:
+        parsed = urlparse(value.strip())
+        host = (parsed.hostname or "").lower()
+        return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+    except Exception:
+        return False
+
+
+def _extract_youtube_metadata(url: str) -> dict:
+    """Resolve the exact video URL with yt-dlp without downloading media."""
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "socket_timeout": 25,
+        "extractor_retries": 2,
+    }
+    if USE_COOKIES:
+        cookie = _get_cookie_file()
+        if cookie:
+            options["cookiefile"] = cookie
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=False)
+
+    if not isinstance(info, dict) or not info.get("id"):
+        raise Exception("Could not read this YouTube video's details")
+
+    duration = int(info.get("duration") or 0)
+    thumb = info.get("thumbnail") or ""
+    if not thumb:
+        thumbs = info.get("thumbnails") or []
+        if thumbs:
+            thumb = thumbs[-1].get("url", "")
+
+    return {
+        "url": info.get("webpage_url") or f"https://www.youtube.com/watch?v={info['id']}",
+        "title": info.get("title") or "Unknown",
+        "duration": sec_to_iso(duration),
+        "thumbnail": thumb.split("?")[0] if thumb else "",
+    }
+
+
 async def search_yt(query: str):
-    """Search YouTube for a video or playlist. Returns metadata tuple or playlist dict."""
+    """Resolve exact YouTube links; use search only for ordinary text queries."""
+    query = (query or "").strip()
+    if not query:
+        raise Exception("Please provide a song name or YouTube link")
 
-    # ── Playlist ──────────────────────────────────────────────────────────────
-    if "playlist?list=" in query or "&list=" in query:
-        pl   = await Playlist.get(query)
-        vids = pl.get("videos") or []
-        if not vids:
-            raise Exception("ᴩʟᴀʏʟɪsᴛ ɪs ᴇᴍᴩᴛʏ")
+    # A video URL always takes priority over any playlist parameter in the same URL.
+    if _is_youtube_url(query):
+        parsed = urlparse(query)
+        params = parse_qs(parsed.query)
+        has_video = bool(params.get("v")) or parsed.netloc.lower().startswith("youtu.be") or "/shorts/" in parsed.path or "/embed/" in parsed.path or "/live/" in parsed.path
 
-        items = []
-        for v in vids:
-            raw = v.get("duration", {})
-            if isinstance(raw, dict):
-                try:
-                    secs = int(raw.get("secondsText", 0))
-                except Exception:
-                    secs = 0
-            else:
-                try:
-                    secs = int(raw)
-                except Exception:
-                    secs = 0
+        if has_video:
+            try:
+                info = await asyncio.to_thread(_extract_youtube_metadata, query)
+            except Exception as e:
+                logger.warning("[youtube] Exact URL metadata failed for %s: %s", query, e)
+                raise Exception("This YouTube video could not be opened. Check that the link is valid and publicly available.") from e
+            return (info["url"], info["title"], info["duration"], info["thumbnail"])
 
-            thumbs = v.get("thumbnails") or []
-            thumb  = thumbs[0].get("url", "").split("?")[0] if thumbs else ""
-            items.append({
-                "link":      f"https://www.youtube.com/watch?v={v['id']}",
-                "title":     v.get("title", "Unknown"),
-                "duration":  sec_to_iso(secs),
-                "thumbnail": thumb,
-            })
-        return {"playlist": items}
+        # Playlist-only URL: keep the existing playlist parser.
+        if params.get("list") or "playlist" in parsed.path:
+            pl = await Playlist.get(query)
+            vids = pl.get("videos") or []
+            if not vids:
+                raise Exception("ᴩʟᴀʏʟɪsᴛ ɪs ᴇᴍᴩᴛʏ")
+            items = []
+            for v in vids:
+                raw = v.get("duration", {})
+                if isinstance(raw, dict):
+                    try:
+                        secs = int(raw.get("secondsText", 0))
+                    except Exception:
+                        secs = 0
+                else:
+                    try:
+                        secs = int(raw or 0)
+                    except Exception:
+                        secs = 0
+                thumbs = v.get("thumbnails") or []
+                thumb = thumbs[0].get("url", "").split("?")[0] if thumbs else ""
+                items.append({
+                    "link": f"https://www.youtube.com/watch?v={v['id']}",
+                    "title": v.get("title", "Unknown"),
+                    "duration": sec_to_iso(secs),
+                    "thumbnail": thumb,
+                })
+            return {"playlist": items}
 
-    # ── Single video search ───────────────────────────────────────────────────
-    search  = VideosSearch(query, limit=1)
+        raise Exception("Unsupported YouTube URL. Please send a video or playlist link.")
+
+    # Ordinary text query: search YouTube normally.
+    search = VideosSearch(query, limit=1)
     results = await search.next()
-    lst     = results.get("result", [])
+    lst = results.get("result", [])
     if not lst:
         raise Exception("ɴᴏ ʀᴇsᴜʟᴛs ғᴏᴜɴᴅ")
 
-    r     = lst[0]
-    url   = r.get("link") or f"https://www.youtube.com/watch?v={r['id']}"
+    r = lst[0]
+    url = r.get("link") or f"https://www.youtube.com/watch?v={r['id']}"
     title = r.get("title", "Unknown")
     thumb = (r.get("thumbnails") or [{}])[0].get("url", "").split("?")[0]
-    dur   = r.get("duration") or "0:00"
-
+    dur = r.get("duration") or "0:00"
     parts = [int(x) for x in dur.split(":")]
-    secs  = (
-        parts[0] * 3600 + parts[1] * 60 + parts[2]
-        if len(parts) == 3
-        else parts[0] * 60 + parts[1]
-    )
+    secs = parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
     return (url, title, sec_to_iso(secs), thumb)
 
 
@@ -877,3 +936,4 @@ class YouTubeAPI:
             return None, False
         except Exception:
             return None, False               
+            
