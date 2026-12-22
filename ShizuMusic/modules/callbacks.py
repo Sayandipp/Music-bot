@@ -209,7 +209,7 @@ def _autoplay_manager_content(frame: int, enabled: bool) -> str:
         "   └ Enable Autoplay\n"
         "   <code>/autoplay off</code>\n"
         "   └ Disable Autoplay\n"
-        "   ⏳ WAIT A WHILE TO RESPOND\n"
+        "   "   ⏳ This panel will automatically disappear in 15 seconds.\n"
         f"   <b>{footer}</b>\n"
         "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
         + autoplay_manager_kb()
@@ -247,6 +247,29 @@ async def _animate_autoplay_manager(chat_id: int) -> None:
     except asyncio.CancelledError:
         raise
 
+
+    async def _expire_autoplay_manager(chat_id: int) -> None:
+    await asyncio.sleep(15)
+
+    state = _autoplay_managers.get(chat_id)
+
+    if state is None:
+        return
+
+    async with state["lock"]:
+        if _autoplay_managers.get(chat_id) is not state:
+            return
+
+        _autoplay_managers.pop(chat_id, None)
+
+        task = state.get("task")
+        if task:
+            task.cancel()
+
+        try:
+            await state["message"].delete()
+        except Exception:
+            pass
 
 # ══════════════════════════════════════════════════════════════════
 #  MAIN CALLBACK HANDLER
@@ -442,7 +465,11 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                     _animate_autoplay_manager(chat_id)
                 )
 
+    state["expiry_task"] = asyncio.create_task(
+    _expire_autoplay_manager(chat_id, state)
+    )
 
+    
     # ── AUTOPLAY MANAGER ON/OFF ───────────────────────────────────────────
     elif data in ("autoplay_mgr_on", "autoplay_mgr_off"):
 
