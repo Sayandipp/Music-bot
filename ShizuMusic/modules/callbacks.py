@@ -54,7 +54,7 @@ def _category_html(lang: dict, title: str, desc: str, rows, photo: str = None) -
     """title/desc/rows + photo -> photo + heading + description + Command/Description table + pills."""
     html = ""
     if photo:
-        html += rich_img(photo)
+            html += rich_img(photo)
     return (
         html
         + rich_heading(title, level=3)
