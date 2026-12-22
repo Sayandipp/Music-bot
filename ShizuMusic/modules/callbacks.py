@@ -35,7 +35,7 @@ from ShizuMusic.utils.db import is_thumbnail_enabled, is_user_blocked_db, set_th
 from ShizuMusic.utils.formatters import short
 from ShizuMusic.utils.helpers import delete_file
 from ShizuMusic.utils.language import chat_strings
-from ShizuMusic.utils.routes import panel_target
+from ShizuMusic.utils.routes import panel_target, register_panel
 from ShizuMusic.utils.permissions import is_user_authorized
 from nextgram import (
     rich_details,
@@ -134,23 +134,32 @@ async def _refresh_player_kb(cbq: CallbackQuery, chat_id: int, lang: dict) -> No
         pass
 
 
-async def _toggle_autoplay_nonblocking(chat_id: int) -> bool:
-    """Toggle autoplay while keeping MongoDB I/O off the asyncio event loop."""
+async def _get_autoplay_state_nonblocking(chat_id: int) -> bool:
+    """Read autoplay from its in-memory cache, loading the DB only once."""
     from ShizuMusic.core import autoplay
 
     current = autoplay._enabled.get(chat_id)
+
     if current is None:
         current = await asyncio.to_thread(
             autoplay._db_get_enabled, chat_id
         )
+        autoplay._enabled[chat_id] = current
 
-    enabled = not current
+    return bool(current)
 
-    # Update the in-memory state on the event loop, as the original
-    # start_autoplay()/stop_autoplay() functions do.
+
+async def _set_autoplay_nonblocking(chat_id: int, enabled: bool) -> bool:
+    """Set autoplay without blocking the event loop or writing unchanged state."""
+    from ShizuMusic.core import autoplay
+
+    current = await _get_autoplay_state_nonblocking(chat_id)
+
+    if current == enabled:
+        return enabled
+
     autoplay._enabled[chat_id] = enabled
 
-    # Persist the setting without blocking Telegram callbacks.
     await asyncio.to_thread(
         autoplay._db_set_enabled, chat_id, enabled
     )
@@ -163,6 +172,96 @@ async def _toggle_autoplay_nonblocking(chat_id: int) -> bool:
         autoplay.reset_autoplay_state(chat_id)
 
     return enabled
+
+
+_AUTOPLAY_MANAGER_FRAMES = (
+    (
+        "╭━━━━━━━━━━━━━━━━━━━━╮",
+        "◈ SMART MUSIC CONTINUATION",
+        "NEXT TRACK • READY",
+        "╰━━━━━━━━━━━━━━━━━━━━╯",
+    ),
+    (
+        "┏━━━━━━━━━━━━━━━━━━━━┓",
+        "✦ YOUR MUSIC NEVER STOPS",
+        "QUEUE FLOW • ACTIVE",
+        "┗━━━━━━━━━━━━━━━━━━━━┛",
+    ),
+    (
+        "╔════════════════════╗",
+        "♫ INTELLIGENT AUTOPLAY",
+        "DISCOVER • CONTINUE • PLAY",
+        "╚════════════════════╝",
+    ),
+    (
+        "╭────────────────────╮",
+        "◇ SEAMLESS PLAYBACK MODE",
+        "MUSIC FLOW • CONNECTED",
+        "╰────────────────────╯",
+    ),
+    (
+        "┌━━━━━━━━━━━━━━━━━━━━┐",
+        "✧ JANNAT SMART CONTROL",
+        "AUTOPLAY ENGINE • ONLINE",
+        "└━━━━━━━━━━━━━━━━━━━━┘",
+    ),
+)
+
+
+_autoplay_managers: dict[int, dict] = {}
+_autoplay_manager_locks: dict[int, asyncio.Lock] = {}
+
+
+def _autoplay_manager_content(frame: int, enabled: bool) -> str:
+    top, tagline, footer, bottom = _AUTOPLAY_MANAGER_FRAMES[
+        frame % len(_AUTOPLAY_MANAGER_FRAMES)
+    ]
+
+    status = "🟢 AUTOPLAY: ON" if enabled else "🔴 AUTOPLAY: OFF"
+
+    return (
+        f"<b>{top}</b>\n\n"
+        "<b>🎧 JANNAT X MUSIC</b>\n"
+        "<b>⚙ AUTOPLAY MANAGER</b>\n\n"
+        f"<b>{tagline}</b>\n"
+        f"<code>{footer}</code>\n\n"
+        f"<b>{status}</b>\n\n"
+        f"<b>{bottom}</b>\n"
+        + autoplay_manager_kb()
+    )
+
+
+async def _animate_autoplay_manager(chat_id: int) -> None:
+    """Continuously edit only the manager message; the player is never touched."""
+
+    try:
+        while True:
+            await asyncio.sleep(1.2)
+
+            state = _autoplay_managers.get(chat_id)
+
+            if state is None:
+                return
+
+            async with state["lock"]:
+
+                if _autoplay_managers.get(chat_id) is not state:
+                    return
+
+                state["frame"] = (
+                    state["frame"] + 1
+                ) % len(_AUTOPLAY_MANAGER_FRAMES)
+
+                await rich_edit(
+                    state["message"],
+                    _autoplay_manager_content(
+                        state["frame"],
+                        state["enabled"],
+                    ),
+                )
+
+    except asyncio.CancelledError:
+        raise
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -185,7 +284,18 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
 
     # ── Acknowledge player controls immediately ───────────────────────────────
     # Telegram's callback spinner must not wait for VC, database, or stream work.
-    player_actions = ("pause", "resume", "skip", "stop", "clear", "thumb_toggle", "autoplay_toggle")
+    player_actions = (
+    "pause",
+    "resume",
+    "skip",
+    "stop",
+    "clear",
+    "thumb_toggle",
+    "autoplay_toggle",
+    "autoplay_mgr_on",
+    "autoplay_mgr_off",
+    "autoplay_mgr_close",
+    )
     if data in player_actions:
         await cbq.answer()
         if not await is_user_authorized(cbq):
@@ -303,12 +413,106 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             # Only refresh the existing rich player message/buttons.
             await _refresh_player_kb(cbq, chat_id, lang)
 
-    # ── AUTOPLAY ON/OFF (button on the player) ────────────────────────────
+        # ── OPEN THE SEPARATE AUTOPLAY MANAGER ────────────────────────────────
     elif data == "autoplay_toggle":
-        lock = _player_toggle_locks.setdefault(chat_id, asyncio.Lock())
+
+        lock = _autoplay_manager_locks.setdefault(
+            chat_id, asyncio.Lock()
+        )
+
         async with lock:
-            await _toggle_autoplay_nonblocking(chat_id)
-            await _refresh_player_kb(cbq, chat_id, lang)
+
+            # Prevent duplicate manager messages.
+            if chat_id in _autoplay_managers:
+                return
+
+            enabled = await _get_autoplay_state_nonblocking(chat_id)
+
+            manager_message = await rich_send(
+                bot,
+                chat_id,
+                _autoplay_manager_content(0, enabled),
+            )
+
+            if manager_message:
+
+                # Preserve linked-channel callback routing.
+                register_panel(
+                    manager_message.chat.id,
+                    manager_message.id,
+                    chat_id,
+                )
+
+                state = {
+                    "message": manager_message,
+                    "enabled": enabled,
+                    "frame": 0,
+                    "lock": asyncio.Lock(),
+                    "task": None,
+                }
+
+                _autoplay_managers[chat_id] = state
+
+                # Start exactly one animation task.
+                state["task"] = asyncio.create_task(
+                    _animate_autoplay_manager(chat_id)
+                )
+
+
+    # ── AUTOPLAY MANAGER ON/OFF ───────────────────────────────────────────
+    elif data in ("autoplay_mgr_on", "autoplay_mgr_off"):
+
+        state = _autoplay_managers.get(chat_id)
+
+        if state is None:
+            return
+
+        enabled = data == "autoplay_mgr_on"
+
+        async with state["lock"]:
+
+            if _autoplay_managers.get(chat_id) is not state:
+                return
+
+            state["enabled"] = await _set_autoplay_nonblocking(
+                chat_id, enabled
+            )
+
+            # Edit ONLY the manager message.
+            await rich_edit(
+                cbq.message,
+                _autoplay_manager_content(
+                    state["frame"],
+                    state["enabled"],
+                ),
+            )
+
+
+    # ── CLOSE ONLY THE AUTOPLAY MANAGER ───────────────────────────────────
+    elif data == "autoplay_mgr_close":
+
+        lock = _autoplay_manager_locks.setdefault(
+            chat_id, asyncio.Lock()
+        )
+
+        async with lock:
+
+            state = _autoplay_managers.pop(chat_id, None)
+
+            if state and state.get("task"):
+
+                state["task"].cancel()
+
+                try:
+                    await state["task"]
+                except asyncio.CancelledError:
+                    pass
+
+            # Delete ONLY the manager message.
+            try:
+                await cbq.message.delete()
+            except Exception:
+                pass
 
     # ── CLOSE PLAYER PANEL (song keeps playing) ───────────────────────────
     elif data == "close_player":
