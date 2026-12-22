@@ -97,33 +97,71 @@ def _onboarding_body(lang: dict, uid: int, name: str) -> str:
     )
 
 
-async def _refresh_player_kb(cbq: CallbackQuery, chat_id: int, lang: dict) -> None:
-    """Redraw the player buttons in place (after a toggle) — keeps the progress bar.
+# One lock per playback chat prevents overlapping toggle writes/refreshes.
+_player_toggle_locks: dict[int, asyncio.Lock] = {}
 
-    The buttons are part of the rich message now, so the whole message is
-    re-edited: same card content + fresh buttons.
-    """
+
+async def _refresh_player_kb(cbq: CallbackQuery, chat_id: int, lang: dict) -> None:
+    """Refresh the existing rich player message in place."""
     try:
         from ShizuMusic.core.player import _now_playing_content, get_panel_content
         from ShizuMusic.modules.seek import get_current_position
         from ShizuMusic.utils.formatters import parse_dur
 
-        song    = peek_current(chat_id)
-        total   = parse_dur(song.get("duration", "0:00")) if song else 0
+        song = peek_current(chat_id)
+        total = parse_dur(song.get("duration", "0:00")) if song else 0
         elapsed = min(get_current_position(chat_id), total) if song else 0
 
         content = get_panel_content(chat_id, cbq.message.id)
         if content is None and song:
-            content = _now_playing_content(song, lang, is_thumbnail_enabled(chat_id))
+            # Settings are already cached by the toggle handlers.
+            content = _now_playing_content(
+                song, lang, is_thumbnail_enabled(chat_id)
+            )
+
         if content is None:
             return
 
+        # Rich buttons are embedded in the message body, so an in-place
+        # rich edit is required. Do not delete/recreate or send plain text.
         await rich_edit(
             cbq.message,
             content + player_controls_kb(elapsed, total, chat_id, lang),
         )
     except Exception:
-        pass   # "message not modified" / message already gone
+        # Keep the existing behavior for deleted/unchanged Telegram messages.
+        pass
+
+
+async def _toggle_autoplay_nonblocking(chat_id: int) -> bool:
+    """Toggle autoplay while keeping MongoDB I/O off the asyncio event loop."""
+    from ShizuMusic.core import autoplay
+
+    current = autoplay._enabled.get(chat_id)
+    if current is None:
+        current = await asyncio.to_thread(
+            autoplay._db_get_enabled, chat_id
+        )
+
+    enabled = not current
+
+    # Update the in-memory state on the event loop, as the original
+    # start_autoplay()/stop_autoplay() functions do.
+    autoplay._enabled[chat_id] = enabled
+
+    # Persist the setting without blocking Telegram callbacks.
+    await asyncio.to_thread(
+        autoplay._db_set_enabled, chat_id, enabled
+    )
+
+    if enabled:
+        current_queue = autoplay.get_queue(chat_id)
+        if current_queue:
+            autoplay.schedule_prefetch(chat_id, current_queue[0])
+    else:
+        autoplay.reset_autoplay_state(chat_id)
+
+    return enabled
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -249,17 +287,27 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
 
     # ── THUMBNAIL ON/OFF (button on the player) ───────────────────────────
     elif data == "thumb_toggle":
-        new_state = not is_thumbnail_enabled(chat_id)
-        set_thumbnail_enabled(chat_id, new_state)
-        # button flips now; the card itself changes from the next song
-        await _refresh_player_kb(cbq, chat_id, lang)
+        lock = _player_toggle_locks.setdefault(chat_id, asyncio.Lock())
+        async with lock:
+            current_state = await asyncio.to_thread(
+                is_thumbnail_enabled, chat_id
+            )
+            new_state = not current_state
+
+            await asyncio.to_thread(
+                set_thumbnail_enabled, chat_id, new_state
+            )
+
+            # The thumbnail image itself changes from the next song.
+            # Only refresh the existing rich player message/buttons.
+            await _refresh_player_kb(cbq, chat_id, lang)
 
     # ── AUTOPLAY ON/OFF (button on the player) ────────────────────────────
     elif data == "autoplay_toggle":
-        from ShizuMusic.core.autoplay import toggle_autoplay
-
-        enabled = toggle_autoplay(chat_id)
-        await _refresh_player_kb(cbq, chat_id, lang)
+        lock = _player_toggle_locks.setdefault(chat_id, asyncio.Lock())
+        async with lock:
+            await _toggle_autoplay_nonblocking(chat_id)
+            await _refresh_player_kb(cbq, chat_id, lang)
 
     # ── CLOSE PLAYER PANEL (song keeps playing) ───────────────────────────
     elif data == "close_player":
