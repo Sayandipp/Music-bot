@@ -408,21 +408,24 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             + rich_note(lang["cb_by_footer"].format(user.mention)),
         )
 
-    # ── THUMBNAIL ON/OFF ───────────────────────────────────────────────
-    elif data == "thumb_toggle":
-        lock = _player_toggle_locks.setdefault(chat_id, asyncio.Lock())
-
-        async with lock:
-            current_state = await asyncio.to_thread(
-                is_thumbnail_enabled, chat_id
+    
+    # ── SHOW QUEUE ──────────────────────────────────────────────────────
+    elif data == "queue_show":
+        await cbq.answer()
+        songs = get_queue(chat_id)
+        if not songs:
+            await rich_send(bot, chat_id, rich_note(lang["cb_queue_empty_toast"]))
+        else:
+            rows = []
+            for index, song in enumerate(songs, 1):
+                title = rich_esc(short(song.get("title", "Unknown")))
+                duration = rich_esc(song.get("duration", "?"))
+                rows.append((f"{index}. {title}", duration))
+            await rich_send(
+                bot, chat_id,
+                rich_heading(f"🎵 QUEUE ({len(songs)} songs)", level=3)
+                + rich_kv_table(rows),
             )
-            new_state = not current_state
-
-            await asyncio.to_thread(
-                set_thumbnail_enabled, chat_id, new_state
-            )
-
-            await _refresh_player_kb(cbq, chat_id, lang)
 
     # ── OPEN THE SEPARATE AUTOPLAY MANAGER ──────────────────────────────
     elif data == "autoplay_toggle":
