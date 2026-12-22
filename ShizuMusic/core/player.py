@@ -253,21 +253,7 @@ async def play_song(
     except Exception:
         message = await rich_send(bot, chat_id, loading_text)
 
-    # ─────────────────────────────────────────
-    # RESOLVE STREAM
-    # ─────────────────────────────────────────
-
-    is_video = song.get("video", False)
-
-    try:
-        if is_video:
-            media_path = await resolve_video_stream(url)
-        else:
-            media_path = await resolve_stream(url)
-        # remember the local copy so it is deleted when the song ends or is skipped
-        song["file_path"] = media_path
-
-            # ─────────────────────────────────────────
+        # ─────────────────────────────────────────
     # RESOLVE STREAM
     # ─────────────────────────────────────────
 
@@ -279,6 +265,7 @@ async def play_song(
         else:
             media_path = await resolve_stream(url)
 
+        # Remember local copy
         song["file_path"] = media_path
 
     except Exception as e:
