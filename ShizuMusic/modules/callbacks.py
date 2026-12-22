@@ -22,7 +22,7 @@ import config
 from ShizuMusic import bot, call_py
 from ShizuMusic.core.call import leave_vc
 from ShizuMusic.core.player import play_song
-from ShizuMusic.core.queue import clear_queue, peek_current, pop_current, queue_size
+from ShizuMusic.core.queue import clear_queue, get_queue, peek_current, pop_current, queue_size
 from ShizuMusic.utils.buttons import (
     help_back_kb,
     help_menu_home_kb,
