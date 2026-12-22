@@ -209,7 +209,7 @@ def _autoplay_manager_content(frame: int, enabled: bool) -> str:
         "   └ Enable Autoplay\n"
         "   <code>/autoplay off</code>\n"
         "   └ Disable Autoplay\n"
-        "   ⏳ This panel will automatically disappear in 15 seconds.\n"
+        "   ⏳ WAIT A WHILE TO RESPOND\n"
         f"   <b>{footer}</b>\n"
         "<b>━━━━━━━━━━━━━━━━━━━━</b>\n"
         + autoplay_manager_kb()
@@ -247,30 +247,6 @@ async def _animate_autoplay_manager(chat_id: int) -> None:
     except asyncio.CancelledError:
         raise
 
-
-async def _expire_autoplay_manager(chat_id: int) -> None:
-    """Delete only the autoplay manager panel 15 seconds after it opens."""
-    await asyncio.sleep(15)
-
-    state = _autoplay_managers.get(chat_id)
-    if state is None:
-        return
-
-    async with state["lock"]:
-        if _autoplay_managers.get(chat_id) is not state:
-            return
-
-        _autoplay_managers.pop(chat_id, None)
-
-        animation_task = state.get("task")
-        if animation_task and not animation_task.done():
-            animation_task.cancel()
-
-        # Only the separate autoplay manager message is deleted.
-        try:
-            await state["message"].delete()
-        except Exception:
-            pass
 
 # ══════════════════════════════════════════════════════════════════
 #  MAIN CALLBACK HANDLER
@@ -421,7 +397,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
             # Only refresh the existing rich player message/buttons.
             await _refresh_player_kb(cbq, chat_id, lang)
 
-    # ── OPEN THE SEPARATE AUTOPLAY MANAGER ────────────────────────────────
+        # ── OPEN THE SEPARATE AUTOPLAY MANAGER ────────────────────────────────
     elif data == "autoplay_toggle":
 
         lock = _autoplay_manager_locks.setdefault(
@@ -457,18 +433,15 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                     "frame": 0,
                     "lock": asyncio.Lock(),
                     "task": None,
-                    "expiry_task": None,
                 }
 
                 _autoplay_managers[chat_id] = state
 
-                # Start animation and a one-time 15-second expiry timer.
+                # Start exactly one animation task.
                 state["task"] = asyncio.create_task(
                     _animate_autoplay_manager(chat_id)
                 )
-                state["expiry_task"] = asyncio.create_task(
-                    _expire_autoplay_manager(chat_id)
-                )
+
 
     # ── AUTOPLAY MANAGER ON/OFF ───────────────────────────────────────────
     elif data in ("autoplay_mgr_on", "autoplay_mgr_off"):
@@ -498,6 +471,7 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
                 ),
             )
 
+
     # ── CLOSE ONLY THE AUTOPLAY MANAGER ───────────────────────────────────
     elif data == "autoplay_mgr_close":
 
@@ -509,15 +483,14 @@ async def on_callback(client, cbq: CallbackQuery) -> None:
 
             state = _autoplay_managers.pop(chat_id, None)
 
-            if state:
-                for task_name in ("task", "expiry_task"):
-                    task = state.get(task_name)
-                    if task and not task.done():
-                        task.cancel()
-                        try:
-                            await task
-                        except asyncio.CancelledError:
-                            pass
+            if state and state.get("task"):
+
+                state["task"].cancel()
+
+                try:
+                    await state["task"]
+                except asyncio.CancelledError:
+                    pass
 
             # Delete ONLY the manager message.
             try:
@@ -630,3 +603,4 @@ async def _go_back(cbq: CallbackQuery, lang: dict) -> None:
         pass
 
     await rich_send(bot, chat_id, caption + kb)
+    
