@@ -94,6 +94,75 @@ def _plain_emoji(html_text: str) -> str:
     return _EMOJI_TAG.sub(r"\1", html_text or "")
 
 
+# ─────────────────────────────────────────────
+# ANIMATED PLAYBACK LOADER
+# ─────────────────────────────────────────────
+
+_LOADING_BRAND = "ᴊ𝛂𝛈𝛈𝛂𝛕 𝛘 𐌼ᴜ𝛅𑜼ᴄ꧊"
+_LOADING_SPINNER = ("◐", "◓", "◑", "◒")
+
+
+def _loading_text(stage: str, detail: str, percent: int, frame: int) -> str:
+    """Build one branded loading frame. Percent is a workflow milestone."""
+    percent = max(0, min(100, int(percent)))
+    filled = percent // 5
+    bar = "▰" * filled + "▱" * (20 - filled)
+    spinner = _LOADING_SPINNER[frame % len(_LOADING_SPINNER)]
+
+    return (
+        f"<b>╭━━━〔 {_LOADING_BRAND} 〕━━━╮</b>\n\n"
+        f"{spinner} <b>{rich_esc(stage)}</b>\n"
+        f"<blockquote>{rich_esc(detail)}</blockquote>\n\n"
+        f"<code>{bar}</code>\n\n"
+        f"◈ <b>Progress:</b> <code>{percent}%</code>\n"
+        "◈ <b>Status:</b> <code>PROCESSING...</code>\n\n"
+        "<b>╰━━━━━━━━━━━━━━━━━━╯</b>"
+    )
+
+
+async def _loading_animation(message: Message, stage: str, detail: str, percent: int) -> None:
+    """Keep the spinner moving while the real async operation is running."""
+    frame = 0
+    while True:
+        try:
+            await rich_edit(message, _loading_text(stage, detail, percent, frame))
+        except Exception as exc:
+            # MESSAGE_NOT_MODIFIED and transient edit errors should not stop playback.
+            if "MESSAGE_NOT_MODIFIED" not in str(exc):
+                LOGGER.debug(f"[loader] edit skipped: {exc}")
+        frame += 1
+        await asyncio.sleep(1.2)
+
+
+async def _run_with_loading(
+    message: Message,
+    operation,
+    stage: str,
+    detail: str,
+    percent: int,
+):
+    """Run an operation while displaying its stage; always stop the animation."""
+    loader_task = asyncio.create_task(
+        _loading_animation(message, stage, detail, percent)
+    )
+    try:
+        return await operation
+    finally:
+        loader_task.cancel()
+        try:
+            await loader_task
+        except asyncio.CancelledError:
+            pass
+
+
+async def _show_loading_status(message: Message, stage: str, detail: str, percent: int) -> None:
+    """Show a single non-animated milestone between operations."""
+    try:
+        await rich_edit(message, _loading_text(stage, detail, percent, 0))
+    except Exception as exc:
+        LOGGER.debug(f"[loader] status edit skipped: {exc}")
+
+
 def _now_playing_content(song: dict, lang: dict, show_thumb: bool = True) -> str:
     """Now-playing rich message content (thumbnail only if the chat has it ON)."""
 
@@ -243,8 +312,12 @@ async def play_song(
         return
 
     loading_text = (
-        rich_heading(lang["loading_title"], level=3)
-        + rich_kv_table([(lang["kv_song"], rich_esc(short(song['title'])))])
+        _loading_text(
+            "Initializing Music",
+            f"Preparing {short(song.get('title', 'Unknown'))}...",
+            5,
+            0,
+        )
     )
 
     try:
@@ -253,7 +326,7 @@ async def play_song(
     except Exception:
         message = await rich_send(bot, chat_id, loading_text)
 
-        # ─────────────────────────────────────────
+    # ─────────────────────────────────────────
     # RESOLVE STREAM
     # ─────────────────────────────────────────
 
@@ -261,9 +334,21 @@ async def play_song(
 
     try:
         if is_video:
-            media_path = await resolve_video_stream(url)
+            media_path = await _run_with_loading(
+                message,
+                resolve_video_stream(url),
+                "Resolving Video",
+                "Connecting to the video source and preparing the stream...",
+                25,
+            )
         else:
-            media_path = await resolve_stream(url)
+            media_path = await _run_with_loading(
+                message,
+                resolve_stream(url),
+                "Downloading Music",
+                "Fetching the audio stream and preparing the song...",
+                25,
+            )
 
         # Remember local copy
         song["file_path"] = media_path
@@ -292,6 +377,12 @@ async def play_song(
         return
 
     if not song.get("duration_seconds"):
+        await _show_loading_status(
+            message,
+            "Analyzing Audio",
+            "Reading audio duration and metadata...",
+            45,
+        )
         try:
             proc = await asyncio.create_subprocess_exec("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", media_path, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             try:
@@ -314,7 +405,13 @@ async def play_song(
     if not is_video:
         try:
             from ShizuMusic.modules.effects import maybe_apply_effects
-            media_path = await maybe_apply_effects(chat_id, media_path)
+            media_path = await _run_with_loading(
+                message,
+                maybe_apply_effects(chat_id, media_path),
+                "Audio Enhancement",
+                "Applying enabled audio effects and optimizing sound...",
+                65,
+            )
 
         except Exception as fx_err:
             LOGGER.warning(f"[Effects] Skipped: {fx_err}")
@@ -330,22 +427,34 @@ async def play_song(
         try:
 
             if is_video:
-                await call_py.play(
-                    chat_id,
-                    MediaStream(
-                        media_path,
-                        audio_parameters=AudioQuality.HIGH,
-                        video_parameters=VideoQuality.HD_720p,
+                await _run_with_loading(
+                    message,
+                    call_py.play(
+                        chat_id,
+                        MediaStream(
+                            media_path,
+                            audio_parameters=AudioQuality.HIGH,
+                            video_parameters=VideoQuality.HD_720p,
+                        ),
                     ),
+                    "Starting Video",
+                    "Initializing the Telegram voice-chat video stream...",
+                    90,
                 )
             else:
-                await call_py.play(
-                    chat_id,
-                    MediaStream(
-                        media_path,
-                        audio_parameters=AudioQuality.HIGH,
-                        video_flags=MediaStream.Flags.IGNORE,
+                await _run_with_loading(
+                    message,
+                    call_py.play(
+                        chat_id,
+                        MediaStream(
+                            media_path,
+                            audio_parameters=AudioQuality.HIGH,
+                            video_flags=MediaStream.Flags.IGNORE,
+                        ),
                     ),
+                    "Starting Music",
+                    "Connecting audio to the Telegram voice chat...",
+                    90,
                 )
 
             played = True
@@ -443,6 +552,20 @@ async def play_song(
 
     if not played:
         return
+
+    try:
+        await rich_edit(
+            message,
+            f"<b>╭━━━〔 {_LOADING_BRAND} 〕━━━╮</b>\n\n"
+            "       ✨ <b>PLAYBACK STARTED</b>\n\n"
+            "<code>▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰</code>\n\n"
+            "◈ <b>Progress:</b> <code>100%</code>\n"
+            "◈ <b>Status:</b> <code>SUCCESS ✓</code>\n\n"
+            "<b>╰━━━━━━━━━━━━━━━━━━╯</b>"
+        )
+        await asyncio.sleep(0.5)
+    except Exception as loader_error:
+        LOGGER.debug(f"[loader] final status skipped: {loader_error}")
 
     try:
         from ShizuMusic.core.autoplay import schedule_prefetch
