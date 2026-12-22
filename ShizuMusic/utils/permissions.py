@@ -1,7 +1,6 @@
+
 # ═══════════════════════════════════════════════════════════════
 # JANNAT MUSIC — AUTHORIZED MUSIC CONTROLLERS
-# Replace this file only:
-# ShizuMusic/utils/permissions.py
 # ═══════════════════════════════════════════════════════════════
 
 from typing import Union
@@ -43,7 +42,6 @@ async def _notify_unauthorized(
     message: Message,
     user,
 ) -> None:
-    """Tell a non-authorized member how to request access."""
     try:
         text = (
             f"{user.mention}, you are not authorized to control the music.\n"
@@ -62,10 +60,6 @@ async def _notify_unauthorized(
 
 
 async def is_user_authorized(obj: Union[Message, CallbackQuery]) -> bool:
-    """
-    Music controls are available to the bot owner, group admins,
-    explicitly authorized users, or everyone when /auth all is enabled.
-    """
     if isinstance(obj, CallbackQuery):
         message = obj.message
         user = obj.from_user
@@ -132,6 +126,34 @@ async def _require_group_admin(message: Message) -> bool:
         rich_heading("ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs", level=3)
         + rich_note("Only group admins can manage authorized music controllers."),
     )
+    return False
+
+
+async def _is_target_group_admin(message: Message, user_id: int) -> bool:
+    """Return True when the target is a Telegram group owner or admin."""
+    try:
+        member = await bot.get_chat_member(message.chat.id, int(user_id))
+        return member.status in (
+            ChatMemberStatus.OWNER,
+            ChatMemberStatus.ADMINISTRATOR,
+        )
+    except Exception:
+        return False
+
+
+async def _reject_admin_target(message: Message, target) -> bool:
+    """Prevent auth changes to Telegram admins and the group owner."""
+    if await _is_target_group_admin(message, target.id):
+        await rich_send(
+            bot,
+            message.chat.id,
+            rich_heading("ᴀᴅᴍɪɴ ᴘʀᴏᴛᴇᴄᴛᴇᴅ", level=3)
+            + rich_note(
+                f"{target.mention} is a group admin/owner. "
+                "Admins cannot authorize or unauthorize another admin."
+            ),
+        )
+        return True
     return False
 
 
@@ -244,6 +266,9 @@ async def auth_user_command(_, message: Message):
         return
 
     target = reply.from_user
+    if await _reject_admin_target(message, target):
+        return
+
     if target.is_bot:
         await rich_send(
             bot, message.chat.id,
@@ -325,6 +350,9 @@ async def unauth_user_command(_, message: Message):
         return
 
     target = reply.from_user
+    if await _reject_admin_target(message, target):
+        return
+
     try:
         col.update_one(
             {"_id": int(message.chat.id)},
